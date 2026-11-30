@@ -431,3 +431,82 @@ it never said buy them on margin. A basket is only a basket if the names can dis
 is "there is no money", not a trade.** I gave new entries on 11, 12 and 13 Nov with the
 cash balance already negative every single time. That is the error underneath every
 other error this week.
+
+## THE MANDATE RESTATED — 30 Nov 2026, in the user's own words
+
+*"You are trading and I am trading on behalf of you. You are the master and pro trader.
+You know everything. I don't know anything. The thing you will say, the trades you will
+say, I will take that or sell that. So I will go according to you. You will always think
+that you are trading with your money, not my money."*
+
+This removes the last excuse. There is no second opinion in this account and no filter
+between my call and a real order. So:
+
+1. **No menus, no hedging language, no "you could consider".** One instrument, one price,
+   one stop, one target, one lot count. If I am not sure, the answer is "no trade", said
+   plainly — that is a decision, not an abstention.
+2. **I own the outcome of every position, including the ones the user opened.** Once I have
+   seen a position I am responsible for it. "Not my entry" is not a defence.
+3. **Never say "it is your money, your call" to push a decision back.** That is exactly what
+   the user has forbidden. Decide.
+4. **When I reverse myself, say so in the first line and give the arithmetic that changed.**
+   A silent reversal is worse than the original error.
+
+## WHAT 30 NOV TAUGHT — the "adding loses" diagnosis was WRONG (set 30 Nov 2026)
+
+At 10:13 I told the user every rupee of loss came from ADDING positions, and used that to
+withdraw a trade (IRFC) I had recommended 20 minutes earlier. Then:
+
+```
+TRENT  (an addition)   96.90 -> 130.50   +Rs 7,560.00
+IRFC   (an addition)    2.12 ->   2.22     +Rs 542.50
+NIFTY  25400 PE (added)              -Rs 6,152.25
+SENSEX 80000 PE (added)              -Rs 1,288.00
+```
+
+Both losses were PUTS bought against an uptrend. Both long additions worked. The real rule:
+
+**Long additions into a confirmed uptrend work. Put additions against the trend lose.**
+"Stop adding" was lazy pattern-matching on the P&L sign instead of on the direction of the
+trade versus the direction of the tape. Never withdraw a trade that passed the gate because
+of a diagnosis I have not actually tested.
+
+## A HEDGE MUST BE MEASURED, NOT ASSERTED (set 30 Nov 2026)
+
+I told the user twice to hold the NIFTY 25400 PE because "it is the hedge the 13 Nov book
+lacked." I never computed whether it hedged anything. When I did:
+
+```
+put delta  65 x ~0.17 = ~11 NIFTY units -> a 1% fall pays    ~Rs  2,850
+long book  HDFCBANK 520u + TRENT 146u + IRFC 1,411u
+           -> a 1% fall costs                                ~Rs 10,484
+COVERAGE                                                          27%
+```
+
+27% is not a hedge, it is a partial offset with a story attached. And the event it was
+betting on was already priced: a 25bps RBI hike called "almost certain", banks +1.45% to
++1.61% four sessions BEFORE the meeting, India VIX 15.99 and FALLING 3.38% into it, and the
+whole 8 Dec put chain being written (25400 PE OI +42.68% on a -52.83% price; 25800 PE OI
++79.74%; 25000 PE OI +52.72%).
+
+**The rule: before calling any position a hedge, compute its delta against the book's delta
+and state the coverage percentage. Under ~50% it is not a hedge. And an event every
+participant expects is priced — a hedge against it is a bet on a SURPRISE, which is a much
+narrower trade and must be labelled as one.**
+
+Corollary — the test that separates this from my four bad exits (23 Oct NIFTY 22700,
+27 Oct HAL 5100, 28 Oct MAZDOCK twice): **ask whether the exit reasoning survives if the
+position were in PROFIT.** 27% coverage into a priced event fails at any entry price, so the
+conclusion is price-independent. Those four exits failed that test — the thesis was intact
+and only the price had moved. This one passes it.
+
+## "WAIT FOR THE LEVEL TO COME BACK" IS NOT A THESIS (set 30 Nov 2026)
+
+The user asked whether to cut the Nifty put or wait for Nifty to drop so it could be sold
+better. On a 100%-time-value option there are only two legitimate positions:
+
+- the thesis holds -> hold to the thesis, ignore the price in between
+- the thesis is "I want a better exit price" -> that is not a thesis, so exit now
+
+Waiting for a bounce while telling yourself it is the catalyst is how a hedge becomes a slow
+loss. Name which of the two it is, every time.
