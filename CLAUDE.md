@@ -510,3 +510,40 @@ better. On a 100%-time-value option there are only two legitimate positions:
 
 Waiting for a bounce while telling yourself it is the catalyst is how a hedge becomes a slow
 loss. Name which of the two it is, every time.
+
+## HEADROOM RULE — CORRECTED AGAIN (set 1 Dec 2026)
+
+On 30 Nov I changed headroom to `min(st_upper_band, highest weekly high of the last 4 weeks)
+- strike`. That is right for a stock that FAILED at a level and wrong for one making NEW highs.
+
+HDFCBANK closed at a record 874.30 on 30 Nov. Applied blindly the rule said its ceiling was
+~875 and the 830 CE had almost no headroom — nonsense, because a stock at a new high has no
+overhead resistance at all.
+
+**The correct rule:**
+
+```
+if spot >= highest weekly high of the last 4 weeks:   ceiling = st_upper_band
+else:                                                 ceiling = min(st_upper_band, that high)
+headroom = ceiling - strike
+```
+
+Worked examples at the time of writing:
+- HDFCBANK  spot 867.65, 4wk high ~875 and rising, AT new highs -> ceiling 898.17
+- AXISBANK  spot 1,411.20, 4wk high 1,458.90, spot 47.70 BELOW -> ceiling 1,458.90
+- SUNPHARMA spot 1,903, 4wk high 1,943.90 unbeaten for 3 weeks -> ceiling 1,943.90 (the
+            original failure: the band said 1,991.01 and the 1920 strike looked fine)
+
+A failed high is resistance. A high being made is not.
+
+## THE USER HAS OVERRIDDEN THE CASH BLOCK — stop re-raising it (set 1 Dec 2026)
+
+Twice now, verbatim in substance: *"I will put more money in Groww. You don't worry about
+that"* (27 Oct) and *"You don't think about the cash. The cash will come automatically. We
+have pledge, so don't come like that"* (1 Dec).
+
+So the 13 Nov rule — "when option_buy_balance_available is negative the answer is 'there is
+no money'" — is now a ONE-LINE statement of fact, not a refusal and never a lecture. State
+the funded number once if it has changed materially, then give the trade. Funding is the
+user's side of the desk; selection and risk are mine. Repeating it after they have ruled on
+it is the position-sizing lecture rule 4 already bans.
