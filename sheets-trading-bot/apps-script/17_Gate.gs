@@ -14,7 +14,12 @@ var GATE_DEFAULTS = {
   MIN_DI_RATIO: 2.5,           // +DI/-DI for a long, inverted for a short
   MIN_INTRINSIC_PCT: 0.40,     // CHOLAFIN at 100% time value: -Rs 6,875
   MIN_HEADROOM_RS: 0,          // strike must sit below the supertrend ceiling
-  MAX_OPTION_DAY_MOVE: 0.40,   // ICICIBANK bought at +40%: -Rs 15,750
+  MAX_OPTION_DAY_MOVE: 0.25,   // 0.40 was too loose and 1-7 Dec proved it:
+                               //   VOLTAS     +87% -> -Rs 3,993 (40% blocked it)
+                               //   BLUESTARCO +40% -> -Rs 7,588 (40% LET IT THROUGH)
+                               //   MOTHERSON  +27% -> -Rs 6,396 (40% LET IT THROUGH)
+                               //   MAZDOCK    -21% -> survived (limit below market)
+                               // 0.25 blocks all three losers, passes the winner.
   MAX_SPREAD_PCT: 0.02,
   MIN_DEPTH_LOTS: 1,
   MAX_SDS_TO_BREAKEVEN: 0.6,
