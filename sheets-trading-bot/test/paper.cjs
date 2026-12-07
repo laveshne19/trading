@@ -50,7 +50,7 @@ function goodCandidate(over) {
   return Object.assign({
     symbol: 'AUROPHARMA26DEC1800CE', underlying: 'AUROPHARMA', right: 'CE',
     strike: 1800, spot: 1840.30, ask: 81.00, bid: 80.55, lotSize: 550,
-    optionDayChangePct: 0.344, oi: 1001, oiDayChangePct: 0.068,
+    optionDayChangePct: 0.12, oi: 1001, oiDayChangePct: 0.068,
     stUpperBand: 1905.10, stDirection: 1,
     adx: 65.58, plusDI: 31.50, minusDI: 9.37, atr: 42.00,
     daysToExpiry: 23, depthLots: 2, sector: 'PHARMA', sectorPositions: 0,

@@ -439,7 +439,7 @@ check('a clean setup PASSES every check', () => {
     strike: 1800, spot: 1840.30, ask: 81.00, bid: 80.55, lotSize: 550,
     stUpperBand: 1905.10, stDirection: 1, adx: 65.58,
     plusDI: 31.50, minusDI: 9.37, atr: 42.00, daysToExpiry: 23,
-    optionDayChangePct: 0.344, oi: 1001, oiDayChangePct: 0.068,
+    optionDayChangePct: 0.12, oi: 1001, oiDayChangePct: 0.068,
     sector: 'PHARMA', sectorPositions: 0,
     weeklyHighs: [1700, 1780, 1845], weeklyLows: [1620, 1700, 1760]
   }));
