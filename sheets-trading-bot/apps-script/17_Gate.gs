@@ -56,6 +56,8 @@ function gateCfg_(key) {
  * @property {number} oi
  * @property {number} oiDayChangePct
  * @property {number} stUpperBand     supertrend upper band of the underlying
+ * @property {number} stLowerBand     supertrend LOWER band — a put's target
+ * @property {number} underlyingDayChangePct  e.g. 0.031 for +3.1% on the stock
  * @property {number} stDirection     +1 up, -1 down
  * @property {number} adx
  * @property {number} plusDI
@@ -109,7 +111,14 @@ function runGate(c) {
       'BHARTIARTL DI fell 2.19x -> 1.62x and the position bled');
 
   // ---- 5. Headroom: strike must sit below the ceiling ------------------
-  var headroom = isCall ? (c.stUpperBand - c.strike) : (c.strike - c.stUpperBand);
+  // A call's room is strike -> upper band. A put's room is strike -> LOWER
+  // band: the downside trend target. Measuring a put against the upper band
+  // makes headroom negative for essentially every OTM put, which silently
+  // rejected the whole short side of the book (8 Dec: eight gated downtrends,
+  // zero puts offered). CHOLAFIN 1600 PE against a 1604.06 lower band =
+  // -4.06, the SONACOMS 980 error mirrored; the 1700 PE = +95.94, correct.
+  var headroom = isCall ? (c.stUpperBand - c.strike)
+                        : (c.strike - c.stLowerBand);
   add('HEADROOM', headroom > gateCfg_('MIN_HEADROOM_RS'),
       'headroom Rs ' + round2_(headroom),
       'SONACOMS 980 strike vs a 968.25 ceiling; BEL 420 vs 420.66');
@@ -134,7 +143,22 @@ function runGate(c) {
   if (gateCfg_('REQUIRE_OI_PRICE_AGREEMENT')) {
     var oiUp = c.oiDayChangePct > 0;
     var pxUp = c.optionDayChangePct > 0;
-    var longBuildup = oiUp && pxUp;
+    // The best entry for a put is a BOUNCE day, when the stock rises and the
+    // put deflates on delta alone (8 Dec: CHOLAFIN puts -43% to -50% with the
+    // stock +3.09%). Judging that by the call-shaped "price must be up" test
+    // brands the cheapest entry we ever get as writer pressure and blocks it.
+    // Writers are only writers when OI rises while the option bleeds AND the
+    // underlying is moving our way anyway.
+    // Fail CLOSED: with no underlying move supplied we cannot tell a cheap
+    // entry from writer pressure, so we take the stricter reading. ITC cost
+    // Rs 6,054.75 by resolving exactly this ambiguity in favour of the
+    // position already recommended.
+    var hasUnd = (typeof c.underlyingDayChangePct === 'number');
+    var undWithUs = hasUnd
+      ? (isCall ? c.underlyingDayChangePct > 0 : c.underlyingDayChangePct < 0)
+      : true;
+    var cheapEntry = oiUp && !pxUp && !undWithUs;
+    var longBuildup = (oiUp && pxUp) || cheapEntry;
     var shortCovering = !oiUp && pxUp;
     add('OI_CONFIRMS', longBuildup,
         'OI ' + round2_((c.oiDayChangePct || 0) * 100) + '% with price ' +
