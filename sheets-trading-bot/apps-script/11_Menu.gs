@@ -14,6 +14,7 @@ function onOpen() {
         .addItem('Remove scheduler', 'removeTriggers')
         .addItem('Delete credentials', 'uiClearCredentials'))
       .addSubMenu(ui.createMenu('Diagnostics')
+        .addItem('FULL CHECK — is the bot working?', 'diagFullCheck')
         .addItem('Run all self-tests', 'uiRunSelfTests')
         .addItem('Show credential shape (safe)', 'diagSecretShape')
         .addItem('Test Groww auth', 'diagTestAuth')
