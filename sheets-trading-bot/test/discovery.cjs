@@ -35,7 +35,7 @@ const sandbox = {
 };
 const ctx = vm.createContext(sandbox);
 for (const f of ['00_Config.gs','14_Util.gs','15_Costs.gs','16_Hold.gs',
-                 '17_Gate.gs','24_Discovery.gs']) {
+                 '17_Gate.gs','24_Discovery.gs','25_Fallback.gs']) {
   const p = path.join(SRC, f);
   if (fs.existsSync(p)) vm.runInContext(fs.readFileSync(p, 'utf8'), ctx, { filename: f });
 }
@@ -330,6 +330,43 @@ check('REGRESSION: ITC-style flat lows still block a put', () => {
     [269.80, 267.40, 264.85], [256.95, 254.80, 252.85]);
   return s.ok === false ? true : 'the ITC rule regressed';
 });
+
+// ===================== WEEKLY AGGREGATION (25_Fallback) ===============
+// Without the Live Data add-on, weekly bars are rolled up from free daily
+// GOOGLEFINANCE data. Every structure rule reads these, so the roll-up is
+// load-bearing: a wrong week boundary silently changes every verdict.
+const D = (y, m, d) => new Date(y, m - 1, d);
+
+check('Mon and Fri of one week share a week key', () =>
+  R.weekKey_(D(2026,12,14)) === R.weekKey_(D(2026,12,18))
+    ? true : 'keys differ');
+
+check('Sunday belongs to the week that started the previous Monday', () =>
+  R.weekKey_(D(2026,12,20)) === R.weekKey_(D(2026,12,14))
+    ? true : 'Sunday split into its own week');
+
+check('the next Monday starts a new week', () =>
+  R.weekKey_(D(2026,12,21)) !== R.weekKey_(D(2026,12,14))
+    ? true : 'weeks did not roll over');
+
+check('a weekly bar takes the highest high, lowest low and LAST close', () => {
+  const w = R.toWeekly_([
+    { date: D(2026,12,14), open:100, high:110, low:95,  close:105, volume:10 },
+    { date: D(2026,12,15), open:105, high:120, low:103, close:118, volume:20 },
+    { date: D(2026,12,18), open:118, high:119, low:90,  close:92,  volume:30 },
+    { date: D(2026,12,21), open:92,  high:99,  low:91,  close:98,  volume:40 }
+  ]);
+  if (w.length !== 2) return 'expected 2 weeks, got ' + w.length;
+  const a = w[0];
+  if (a.high !== 120) return 'high ' + a.high;
+  if (a.low !== 90) return 'low ' + a.low;
+  if (a.close !== 92) return 'close ' + a.close + ' (must be the last session)';
+  if (a.volume !== 60) return 'volume ' + a.volume;
+  return true;
+});
+
+check('an empty day list yields no weekly bars rather than throwing', () =>
+  R.toWeekly_([]).length === 0 ? true : 'should be empty');
 
 // ===================== REPORT =========================================
 for (const [st, n, d] of results) {

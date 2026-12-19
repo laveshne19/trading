@@ -92,3 +92,85 @@ function uiClearCredentials() {
    PROP.TOKEN, PROP.TOKEN_EXP].forEach(function (k) { props_().deleteProperty(k); });
   ui.alert('Credentials deleted.');
 }
+
+/* ===========================================================================
+ * FOUR-FIELD CREDENTIAL DIALOG (19 Dec)
+ *
+ * The three-field version had nowhere to put a pasted access token and
+ * described the LLM slot as "Claude API key ... starts with sk-ant-", so an
+ * NVIDIA key had no obvious home. Overrides uiSetCredentials above.
+ * ===========================================================================
+ */
+
+/** Replaces the three-prompt version. Four fields, labelled for what you hold. */
+function uiSetCredentials() {
+  var ui = SpreadsheetApp.getUi();
+  var ask = function (label, help) {
+    var r = ui.prompt('Set ' + label,
+      help + '\n\nLeave blank to keep the current value.', ui.ButtonSet.OK_CANCEL);
+    if (r.getSelectedButton() !== ui.Button.OK) return null;
+    return r.getResponseText().trim();
+  };
+
+  var v;
+
+  v = ask('1 of 4 — Groww API key',
+    'From Groww > Profile > Trading APIs. Sent as the Bearer token.');
+  if (v === null) return;
+  if (v) setSecret_(PROP.GROWW_KEY, v);
+
+  v = ask('2 of 4 — Groww API secret',
+    'EITHER kind works, the bot detects which:\n' +
+    '  - a base32 TOTP seed (A-Z and 2-7, usually 16 or 32 characters)\n' +
+    '  - an approval secret (longer, mixed characters)\n\n' +
+    'NOT your password and NOT a 6-digit code.');
+  if (v === null) return;
+  if (v) {
+    setSecret_(PROP.GROWW_SECRET, v);
+    // The old minted token came from the previous secret — drop it.
+    props_().deleteProperty(PROP.TOKEN);
+    props_().deleteProperty(PROP.TOKEN_EXP);
+  }
+
+  v = ask('3 of 4 — Groww ACCESS TOKEN (optional, recommended)',
+    'Paste the access token from the Groww portal.\n\n' +
+    'When present it is used directly and no token is minted, which removes ' +
+    'the whole auth step. It expires DAILY — re-paste it each morning, or ' +
+    'leave this blank to let the bot mint from the key and secret.');
+  if (v === null) return;
+  if (v) {
+    props_().setProperty(PROP_MANUAL_TOKEN, v);
+    props_().setProperty(PROP_MANUAL_DAY, istDay_());
+  }
+
+  v = ask('4 of 4 — LLM key (Claude / NVIDIA / OpenAI)',
+    'THIS IS WHERE THE NVIDIA KEY GOES.\n\n' +
+    'The provider is detected from the prefix:\n' +
+    '  nvapi-...   NVIDIA\n' +
+    '  sk-ant-...  Anthropic\n' +
+    '  sk-...      OpenAI\n\n' +
+    'Optional. Blank means the bot runs rules-only, which is fine.');
+  if (v === null) return;
+  if (v) setSecret_(PROP.CLAUDE_KEY, v);
+
+  ui.alert('Credentials saved',
+    'Stored in Script Properties, never in the sheet.\n\n' +
+    'Next: run diagSecretShape, then diagTestAuth.', ui.ButtonSet.OK);
+}
+
+/** Clear a stale pasted token without touching the key or secret. */
+function clearManualToken() {
+  props_().deleteProperty(PROP_MANUAL_TOKEN);
+  props_().deleteProperty(PROP_MANUAL_DAY);
+  var msg = 'Pasted access token cleared. The bot will mint from the API key ' +
+            'and secret on the next call.';
+  Logger.log(msg);
+  try {
+    if (SpreadsheetApp.getActive()) {
+      SpreadsheetApp.getUi().alert('Token cleared', msg,
+        SpreadsheetApp.getUi().ButtonSet.OK);
+    }
+  } catch (e) {}
+  return msg;
+}
+

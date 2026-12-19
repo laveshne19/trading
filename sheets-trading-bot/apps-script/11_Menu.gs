@@ -18,6 +18,7 @@ function onOpen() {
         .addItem('Show credential shape (safe)', 'diagSecretShape')
         .addItem('Test Groww auth', 'diagTestAuth')
         .addItem('Verify endpoints', 'diagVerifyEndpoints')
+        .addItem('Which data source is live', 'diagDataSource')
         .addItem('Test Claude', 'diagTestClaude')
         .addItem('Show market snapshot', 'uiShowSnapshot'))
       .addSeparator()

@@ -34,6 +34,19 @@ function riskGate_(t) {
   var block = function (r) { reasons.push(r); };
 
   // ---- 0. Configuration sanity ------------------------------------------
+  // Without the Groww Live Data add-on there are no option prices, no bid/ask
+  // and no open interest, so a strike cannot be chosen and a position cannot
+  // be sized. 19 Dec: account endpoints answered while every /v1/live-data/*
+  // path returned 403. Trading on stale or absent option data is worse than
+  // not trading, so ANALYSIS_ONLY mode is a hard stop on orders — it is not a
+  // degraded trading mode, it is an alerting mode.
+  if (!c.DRY_RUN && typeof dataMode_ === 'function' &&
+      dataMode_() === 'ANALYSIS_ONLY') {
+    block('ANALYSIS_ONLY mode: the Groww Live Data add-on is not on the plan, ' +
+          'so there are no option prices to size against. Alerts still run; ' +
+          'orders do not. Run diagDataSource for the full picture.');
+  }
+
   if (!c.DRY_RUN && !c.PLACE_EXCHANGE_STOP) {
     block('PLACE_EXCHANGE_STOP is false in live mode. Refusing: a script-only ' +
           'stop is not a stop. Set it true in Config.');

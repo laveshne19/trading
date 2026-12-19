@@ -107,43 +107,6 @@ function selfTestTOTP() {
  * The cached access token, minting a new one if absent or near expiry.
  * Serialised behind a script lock so two concurrent triggers mint once.
  */
-function getAccessToken_(forceRefresh) {
-  var p = props_();
-  if (!forceRefresh) {
-    var tok = p.getProperty(PROP.TOKEN);
-    var exp = Number(p.getProperty(PROP.TOKEN_EXP) || 0);
-    if (tok && exp - TOKEN_SKEW_MS > Date.now()) return tok;
-  }
-
-  var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    // Another execution may have minted one while we waited.
-    if (!forceRefresh) {
-      var tok2 = p.getProperty(PROP.TOKEN);
-      var exp2 = Number(p.getProperty(PROP.TOKEN_EXP) || 0);
-      if (tok2 && exp2 - TOKEN_SKEW_MS > Date.now()) return tok2;
-    }
-    return mintAccessToken_();
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-/**
- * POST the TOTP and store the resulting token.
- *
- * The request body shape is the one piece of this flow Groww documents only in
- * their portal. If auth fails with a 4xx, run
- * `Trading Bot > Diagnostics > Test Groww auth` — it prints the raw server
- * response, which names the field it wanted. Then adjust AUTH_BODY_VARIANTS.
- */
-var AUTH_BODY_VARIANTS = [
-  function (totp) { return { key_type: 'totp', totp: totp }; },
-  function (totp) { return { totp: totp }; },
-  function (totp) { return { key_type: 'approval', totp: totp }; }
-];
-
 /**
  * ============================================================================
  * WHICH KIND OF KEY DO YOU HAVE?
@@ -217,60 +180,6 @@ function growwChecksum_(apiKey, secret, epochSeconds) {
  * instead of asking anyone to paste a secret anywhere — a TOTP seed or an
  * approval secret mints live trading sessions on the account.
  */
-function diagSecretShape() {
-  var key = '', sec = '';
-  try { key = getSecret_(PROP.GROWW_KEY) || ''; } catch (e) {}
-  try { sec = getSecret_(PROP.GROWW_SECRET) || ''; } catch (e2) {}
-
-  var lines = ['Credential shape — no values are shown or logged.', ''];
-
-  if (!key) lines.push('GROWW_API_KEY   NOT SET');
-  else lines.push('GROWW_API_KEY   set, ' + key.length + ' characters');
-
-  if (!sec) {
-    lines.push('GROWW_API_SECRET  NOT SET');
-  } else {
-    var d = detectKeyType_(sec);
-    lines.push('GROWW_API_SECRET  set, ' + sec.length + ' characters');
-    lines.push('  classes present: ' +
-      [ /[A-Z]/.test(sec) ? 'A-Z' : null,
-        /[a-z]/.test(sec) ? 'a-z' : null,
-        /[0-9]/.test(sec) ? '0-9' : null,
-        /[^A-Za-z0-9]/.test(sec) ? 'symbols' : null,
-        /\s/.test(sec) ? 'WHITESPACE' : null
-      ].filter(function (x) { return x; }).join(', '));
-    lines.push('  detected key type: ' + d.type.toUpperCase());
-    lines.push('  reason: ' + d.reason);
-    lines.push('');
-    if (d.type === 'totp') {
-      lines.push('-> TOTP flow. The bot will build a 6-digit code each time.');
-      if (d.length !== 16 && d.length !== 32) {
-        lines.push('   NOTE: base32 seeds are normally 16 or 32 characters.');
-        lines.push('   ' + d.length + ' is unusual — re-copy it if auth fails.');
-      }
-    } else if (d.type === 'approval') {
-      lines.push('-> APPROVAL flow. The bot will send a SHA-256 checksum.');
-      lines.push('   This is why the 19 Dec probe failed: the old build');
-      lines.push('   assumed every secret was a base32 TOTP seed.');
-    }
-    if (/\s/.test(sec)) {
-      lines.push('');
-      lines.push('WARNING: the stored secret contains whitespace. A stray');
-      lines.push('space or newline from copy-paste will break auth. Re-enter');
-      lines.push('it via Setup -> 2. Set credentials.');
-    }
-  }
-  var msg = lines.join('\n');
-  Logger.log(msg);
-  try {
-    if (SpreadsheetApp.getActive()) {
-      SpreadsheetApp.getUi().alert('Credential shape', msg,
-        SpreadsheetApp.getUi().ButtonSet.OK);
-    }
-  } catch (e3) {}
-  return msg;
-}
-
 function mintAccessToken_() {
   var apiKey = getSecret_(PROP.GROWW_KEY);
   var secret = getSecret_(PROP.GROWW_SECRET);
@@ -385,5 +294,131 @@ function diagTestAuth() {
   try { SpreadsheetApp.getUi().alert('Groww auth diagnostic', msg,
         SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) {}
   Logger.log(msg);
+  return msg;
+}
+
+/* ===========================================================================
+ * PASTED ACCESS TOKEN (19 Dec)
+ *
+ * Groww's portal issues a daily access token directly. When one is present
+ * and from today, it is used as-is and nothing is minted — which removes
+ * the only step whose request shape Groww documents solely in their portal.
+ * ===========================================================================
+ */
+
+var PROP_MANUAL_TOKEN = 'GROWW_MANUAL_TOKEN';
+var PROP_MANUAL_DAY   = 'GROWW_MANUAL_TOKEN_DAY';
+
+/** Today's date in IST as yyyy-MM-dd. Tokens are a per-trading-day thing. */
+function istDay_(d) {
+  return Utilities.formatDate(d || new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
+}
+
+/**
+ * A manually pasted access token, if one is stored and still from today.
+ *
+ * Groww's portal tokens are daily. Rather than guess an expiry timestamp we
+ * have not been given, we treat a pasted token as good for the IST calendar
+ * day it was entered and no longer. A stale token would otherwise fail at
+ * ORDER time, which is the worst moment to discover it.
+ */
+function manualToken_() {
+  var p = props_();
+  var tok = p.getProperty(PROP_MANUAL_TOKEN);
+  if (!tok) return null;
+  var day = p.getProperty(PROP_MANUAL_DAY);
+  if (day !== istDay_()) return null;         // yesterday's token: ignore it
+  return tok;
+}
+
+/**
+ * Replaces the version in patch 1 / the base file.
+ * Order: fresh manual token -> cached minted token -> mint a new one.
+ */
+function getAccessToken_(forceRefresh) {
+  if (!forceRefresh) {
+    var manual = manualToken_();
+    if (manual) return manual;
+  }
+
+  var p = props_();
+  if (!forceRefresh) {
+    var tok = p.getProperty(PROP.TOKEN);
+    var exp = Number(p.getProperty(PROP.TOKEN_EXP) || 0);
+    if (tok && exp - TOKEN_SKEW_MS > Date.now()) return tok;
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    if (!forceRefresh) {
+      var tok2 = p.getProperty(PROP.TOKEN);
+      var exp2 = Number(p.getProperty(PROP.TOKEN_EXP) || 0);
+      if (tok2 && exp2 - TOKEN_SKEW_MS > Date.now()) return tok2;
+    }
+    return mintAccessToken_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+/** Extends patch 1's diagnostic with the token row. Still prints no values. */
+function diagSecretShape() {
+  var get = function (prop) {
+    try { return getSecret_(prop) || ''; } catch (e) { return ''; }
+  };
+  var key = get(PROP.GROWW_KEY), sec = get(PROP.GROWW_SECRET),
+      llm = get(PROP.CLAUDE_KEY);
+  var p = props_();
+  var mTok = p.getProperty(PROP_MANUAL_TOKEN) || '';
+  var mDay = p.getProperty(PROP_MANUAL_DAY) || '';
+
+  var L = ['Credential shape — no values are shown or logged.', ''];
+
+  L.push('GROWW_API_KEY     ' + (key ? 'set, ' + key.length + ' chars' : 'NOT SET'));
+
+  if (!sec) {
+    L.push('GROWW_API_SECRET  NOT SET');
+  } else {
+    var d = detectKeyType_(sec);
+    L.push('GROWW_API_SECRET  set, ' + sec.length + ' chars — type ' +
+           d.type.toUpperCase());
+    L.push('                  ' + d.reason);
+    if (/\s/.test(sec)) {
+      L.push('                  WARNING: contains WHITESPACE — re-enter it.');
+    }
+  }
+
+  if (!mTok) {
+    L.push('ACCESS TOKEN      not pasted (bot will MINT from key + secret)');
+  } else if (mDay === istDay_()) {
+    L.push('ACCESS TOKEN      pasted today (' + mDay + '), ' + mTok.length +
+           ' chars — USED DIRECTLY, no minting');
+  } else {
+    L.push('ACCESS TOKEN      STALE, pasted ' + mDay + ' and today is ' +
+           istDay_());
+    L.push('                  it is being ignored; the bot will mint instead.');
+    L.push('                  Re-paste it via uiSetCredentials.');
+  }
+
+  L.push('LLM KEY           ' + (llm
+    ? 'set, ' + llm.length + ' chars — provider ' + llmProvider_(llm).name
+    : 'NOT SET (rules-only, which is fine)'));
+
+  L.push('');
+  L.push('ROUTE THE BOT WILL TAKE: ' + (
+    (mTok && mDay === istDay_()) ? 'pasted access token'
+    : sec ? ('mint via the ' + detectKeyType_(sec).type.toUpperCase() + ' flow')
+          : 'NONE — no secret and no fresh token'));
+
+  var msg = L.join('\n');
+  Logger.log(msg);
+  try {
+    if (SpreadsheetApp.getActive()) {
+      SpreadsheetApp.getUi().alert('Credential shape', msg,
+        SpreadsheetApp.getUi().ButtonSet.OK);
+    }
+  } catch (e2) {}
   return msg;
 }
