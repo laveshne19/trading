@@ -15,6 +15,7 @@ function onOpen() {
         .addItem('Delete credentials', 'uiClearCredentials'))
       .addSubMenu(ui.createMenu('Diagnostics')
         .addItem('Run all self-tests', 'uiRunSelfTests')
+        .addItem('Show credential shape (safe)', 'diagSecretShape')
         .addItem('Test Groww auth', 'diagTestAuth')
         .addItem('Verify endpoints', 'diagVerifyEndpoints')
         .addItem('Test Claude', 'diagTestClaude')

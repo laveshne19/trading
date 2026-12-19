@@ -144,14 +144,160 @@ var AUTH_BODY_VARIANTS = [
   function (totp) { return { key_type: 'approval', totp: totp }; }
 ];
 
+/**
+ * ============================================================================
+ * WHICH KIND OF KEY DO YOU HAVE?
+ *
+ * Groww issues two kinds of API credential and they authenticate by
+ * completely different routes:
+ *
+ *   TOTP type      secret is a base32 seed (A-Z and 2-7 only, usually 16 or
+ *                  32 characters). We build a 6-digit code from it.
+ *
+ *   APPROVAL type  secret is an opaque string that is NOT base32: it is longer
+ *                  and contains characters outside A-Z/2-7. Auth is a SHA-256
+ *                  checksum of apiKey + secret + epochSeconds. Feeding this to
+ *                  the base32 decoder throws "non-base32 character at position
+ *                  N", which is exactly what the 19 Dec endpoint probe showed
+ *                  on all six rows at position 36.
+ *
+ * detectKeyType_ decides from the secret's SHAPE, never from a setting the
+ * user has to get right.
+ * ============================================================================
+ */
+function detectKeyType_(secret) {
+  var raw = String(secret || '');
+  var cleaned = raw.toUpperCase().replace(/=+$/, '').replace(/\s+/g, '');
+  if (!cleaned) return { type: 'none', reason: 'secret is empty' };
+
+  var badAt = -1;
+  for (var i = 0; i < cleaned.length; i++) {
+    if ('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(cleaned.charAt(i)) === -1) {
+      badAt = i + 1; break;
+    }
+  }
+  if (badAt === -1) {
+    return { type: 'totp', length: cleaned.length,
+             reason: 'pure base32, ' + cleaned.length + ' chars' };
+  }
+  return { type: 'approval', length: raw.length, firstNonBase32: badAt,
+           reason: 'not base32 (first offending character at position ' +
+                   badAt + ' of ' + raw.length + ')' };
+}
+
+/**
+ * APPROVAL-type auth: SHA-256 checksum over apiKey + secret + epochSeconds.
+ *
+ * The exact field names are documented only in Groww's portal, so we try the
+ * shapes they have used and keep the server's own reply when all fail — that
+ * reply names the field it wanted.
+ */
+var APPROVAL_BODY_VARIANTS = [
+  function (ck, ts) { return { key_type: 'approval', checksum: ck, timestamp: ts }; },
+  function (ck, ts) { return { checksum: ck, timestamp: ts }; },
+  function (ck, ts) { return { key_type: 'approval', checksum: ck, timestamp: String(ts) }; }
+];
+
+function growwChecksum_(apiKey, secret, epochSeconds) {
+  var input = String(apiKey) + String(secret) + String(epochSeconds);
+  var bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256, input, Utilities.Charset.UTF_8);
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var b = (bytes[i] + 256) % 256;
+    hex += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return hex;
+}
+
+/**
+ * SAFE SECRET DIAGNOSTIC.
+ *
+ * Reports the SHAPE of the stored credentials and never their value. Use this
+ * instead of asking anyone to paste a secret anywhere — a TOTP seed or an
+ * approval secret mints live trading sessions on the account.
+ */
+function diagSecretShape() {
+  var key = '', sec = '';
+  try { key = getSecret_(PROP.GROWW_KEY) || ''; } catch (e) {}
+  try { sec = getSecret_(PROP.GROWW_SECRET) || ''; } catch (e2) {}
+
+  var lines = ['Credential shape — no values are shown or logged.', ''];
+
+  if (!key) lines.push('GROWW_API_KEY   NOT SET');
+  else lines.push('GROWW_API_KEY   set, ' + key.length + ' characters');
+
+  if (!sec) {
+    lines.push('GROWW_API_SECRET  NOT SET');
+  } else {
+    var d = detectKeyType_(sec);
+    lines.push('GROWW_API_SECRET  set, ' + sec.length + ' characters');
+    lines.push('  classes present: ' +
+      [ /[A-Z]/.test(sec) ? 'A-Z' : null,
+        /[a-z]/.test(sec) ? 'a-z' : null,
+        /[0-9]/.test(sec) ? '0-9' : null,
+        /[^A-Za-z0-9]/.test(sec) ? 'symbols' : null,
+        /\s/.test(sec) ? 'WHITESPACE' : null
+      ].filter(function (x) { return x; }).join(', '));
+    lines.push('  detected key type: ' + d.type.toUpperCase());
+    lines.push('  reason: ' + d.reason);
+    lines.push('');
+    if (d.type === 'totp') {
+      lines.push('-> TOTP flow. The bot will build a 6-digit code each time.');
+      if (d.length !== 16 && d.length !== 32) {
+        lines.push('   NOTE: base32 seeds are normally 16 or 32 characters.');
+        lines.push('   ' + d.length + ' is unusual — re-copy it if auth fails.');
+      }
+    } else if (d.type === 'approval') {
+      lines.push('-> APPROVAL flow. The bot will send a SHA-256 checksum.');
+      lines.push('   This is why the 19 Dec probe failed: the old build');
+      lines.push('   assumed every secret was a base32 TOTP seed.');
+    }
+    if (/\s/.test(sec)) {
+      lines.push('');
+      lines.push('WARNING: the stored secret contains whitespace. A stray');
+      lines.push('space or newline from copy-paste will break auth. Re-enter');
+      lines.push('it via Setup -> 2. Set credentials.');
+    }
+  }
+  var msg = lines.join('\n');
+  Logger.log(msg);
+  try {
+    if (SpreadsheetApp.getActive()) {
+      SpreadsheetApp.getUi().alert('Credential shape', msg,
+        SpreadsheetApp.getUi().ButtonSet.OK);
+    }
+  } catch (e3) {}
+  return msg;
+}
+
 function mintAccessToken_() {
   var apiKey = getSecret_(PROP.GROWW_KEY);
-  var totp = generateTOTP_(getSecret_(PROP.GROWW_SECRET));
+  var secret = getSecret_(PROP.GROWW_SECRET);
+  var kind = detectKeyType_(secret);
   var url = GROWW.BASE + GROWW.TOKEN.p;
   var lastErr = null;
 
-  for (var i = 0; i < AUTH_BODY_VARIANTS.length; i++) {
-    var body = AUTH_BODY_VARIANTS[i](totp);
+  // Build the list of bodies to try, according to the kind of key we hold.
+  var bodies = [];
+  if (kind.type === 'approval') {
+    var ts = Math.floor(Date.now() / 1000);
+    var ck = growwChecksum_(apiKey, secret, ts);
+    for (var a = 0; a < APPROVAL_BODY_VARIANTS.length; a++) {
+      bodies.push(APPROVAL_BODY_VARIANTS[a](ck, ts));
+    }
+  } else if (kind.type === 'totp') {
+    var totpCode = generateTOTP_(secret);
+    for (var t = 0; t < AUTH_BODY_VARIANTS.length; t++) {
+      bodies.push(AUTH_BODY_VARIANTS[t](totpCode));
+    }
+  } else {
+    throw new Error('No Groww API secret is set. Run ' +
+      'Setup > 2. Set credentials.');
+  }
+
+  for (var i = 0; i < bodies.length; i++) {
+    var body = bodies[i];
     var res = UrlFetchApp.fetch(url, {
       method: 'post',
       contentType: 'application/json',
@@ -189,18 +335,22 @@ function mintAccessToken_() {
       return token;
     }
 
-    lastErr = 'HTTP ' + code + ' with body variant ' +
-      JSON.stringify(Object.keys(AUTH_BODY_VARIANTS[i](totp))) + ': ' +
-      truncate_(text, 300);
+    // Report the body SHAPE, never its contents: variant 0 of the approval
+    // flow carries a checksum derived from the secret. Reading `body` here
+    // rather than rebuilding it also avoids referencing a variable that only
+    // exists inside one branch — which would throw a ReferenceError at the
+    // exact moment the operator needs the server's reason.
+    lastErr = 'HTTP ' + code + ' with ' + kind.type + ' body ' +
+      JSON.stringify(Object.keys(body)) + ': ' + truncate_(text, 300);
 
-    // 401/403 means the key or TOTP is wrong, not the body shape — stop.
+    // 401/403 means the credential is wrong, not the body shape — stop.
     if (code === 401 || code === 403) break;
   }
 
-  throw new Error('Groww auth failed. ' + lastErr +
-    '\n\nCheck: (1) API key correct and Trade API enabled on the account, ' +
-    '(2) the secret is the base32 TOTP seed not a password, ' +
-    '(3) run selfTestTOTP() to confirm the TOTP maths.');
+  throw new Error('Groww auth failed (' + kind.type + ' flow). ' + lastErr +
+    '\n\nCheck: (1) the API key is correct and the Trade API is enabled on ' +
+    'the account, (2) run Diagnostics > Show credential shape to confirm the ' +
+    'key type was detected correctly, (3) for a TOTP key run selfTestTOTP().');
 }
 
 function normaliseExpiry_(raw) {
