@@ -70,6 +70,12 @@ var CFG_DEFAULTS = {
 
   // ---------- Models ----------
   // Opus for the few high-value decisions, Sonnet for frequent checks.
+  // Leave LLM_MODEL blank to use the provider's default. The provider is
+  // detected from the KEY (nvapi- = NVIDIA, sk-ant- = Anthropic), so one
+  // field works for any of them. NVIDIA model IDs are namespaced, e.g.
+  // 'nvidia/llama-3.3-nemotron-super-49b-v1'; confirm the exact ID at
+  // build.nvidia.com, because a wrong one returns HTTP 404.
+  LLM_MODEL: '',
   MODEL_STRATEGIC: 'claude-opus-5-5',
   MODEL_INTRADAY: 'claude-sonnet-5-5',
   AI_MAX_TOKENS: 2000,

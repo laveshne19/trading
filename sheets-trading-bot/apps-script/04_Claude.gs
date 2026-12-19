@@ -168,3 +168,152 @@ function diagTestClaude() {
         SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) {}
   return msg;
 }
+
+/* ===========================================================================
+ * PROVIDER-AGNOSTIC LLM LAYER (19 Dec)
+ *
+ * The definitions below override claudeSignal_ and diagTestClaude above.
+ * Kept as an override rather than an edit so the Anthropic path stays
+ * readable as the reference implementation.
+ * ===========================================================================
+ */
+
+// ============================ 2. LLM PROVIDER ==============================
+
+/**
+ * Pick the provider from the KEY, so one field works for any of them.
+ *
+ *   nvapi-...   NVIDIA NIM      OpenAI-compatible chat completions
+ *   sk-ant-...  Anthropic       messages API
+ *   sk-...      OpenAI          chat completions
+ *
+ * NVIDIA model IDs are namespaced, e.g. "nvidia/llama-3.3-nemotron-super-49b-v1".
+ * Set LLM_MODEL in the Config sheet to the exact ID from NVIDIA's catalogue —
+ * confirm it at build.nvidia.com rather than trusting the default below, since
+ * these IDs change and a wrong one returns HTTP 404.
+ */
+function llmProvider_(key) {
+  var k = String(key || '');
+  if (k.indexOf('nvapi-') === 0) {
+    return { name: 'NVIDIA',
+             url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+             style: 'openai',
+             defaultModel: 'nvidia/llama-3.3-nemotron-super-49b-v1' };
+  }
+  if (k.indexOf('sk-ant-') === 0) {
+    return { name: 'Anthropic',
+             url: 'https://api.anthropic.com/v1/messages',
+             style: 'anthropic',
+             defaultModel: 'claude-sonnet-5-5' };
+  }
+  return { name: 'OpenAI-compatible',
+           url: 'https://api.openai.com/v1/chat/completions',
+           style: 'openai',
+           defaultModel: 'gpt-4o-mini' };
+}
+
+/** Replaces the Anthropic-only version above. Same contract, any provider. */
+function claudeSignal_(snapshot, model) {
+  var c = cfg();
+  var key = getSecret_(PROP.CLAUDE_KEY);
+  if (!key) throw new Error('No LLM key set. The bot runs rules-only without one.');
+
+  var p = llmProvider_(key);
+  var useModel = model || c.LLM_MODEL || p.defaultModel;
+
+  var userMsg = [
+    'Market snapshot, ' + fmtIst_(new Date()) + ' IST.',
+    'Today is ' + (snapshot.isExpiry ? 'an EXPIRY day.' : 'not an expiry day.'),
+    '',
+    JSON.stringify(snapshot, null, 2),
+    '',
+    'Decide. JSON only.'
+  ].join('\n');
+
+  var headers, payload;
+  if (p.style === 'anthropic') {
+    headers = { 'x-api-key': key, 'anthropic-version': '2023-06-01' };
+    payload = {
+      model: useModel,
+      max_tokens: c.AI_MAX_TOKENS,
+      system: TRADER_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: userMsg }]
+    };
+  } else {
+    headers = { 'Authorization': 'Bearer ' + key };
+    payload = {
+      model: useModel,
+      max_tokens: c.AI_MAX_TOKENS,
+      temperature: 0.2,          // a trading verdict should not be creative
+      messages: [
+        { role: 'system', content: TRADER_SYSTEM_PROMPT },
+        { role: 'user',   content: userMsg }
+      ]
+    };
+  }
+
+  var res = UrlFetchApp.fetch(p.url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: headers,
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  });
+
+  var httpCode = res.getResponseCode();
+  var text = res.getContentText();
+  if (httpCode < 200 || httpCode >= 300) {
+    throw new Error(p.name + ' HTTP ' + httpCode + ' (model "' + useModel +
+      '"): ' + truncate_(text, 400) +
+      (httpCode === 404 ? '\n\n404 usually means the model ID is wrong. ' +
+        'Set LLM_MODEL in the Config sheet to an exact ID from the ' +
+        'provider catalogue.' : ''));
+  }
+
+  var body = JSON.parse(text);
+  var out = '';
+  if (p.style === 'anthropic') {
+    (body.content || []).forEach(function (blk) {
+      if (blk.type === 'text') out += blk.text;
+    });
+  } else {
+    var ch = (body.choices || [])[0];
+    out = (ch && ch.message && ch.message.content) ? ch.message.content : '';
+    // Some reasoning models put the answer in a separate field.
+    if (!out && ch && ch.message && ch.message.reasoning_content) {
+      out = ch.message.reasoning_content;
+    }
+  }
+  if (!out) throw new Error(p.name + ' returned an empty reply: ' +
+                            truncate_(text, 300));
+
+  var sig = parseSignalJson_(out);
+  sig._raw = truncate_(out, 2000);
+  sig._model = useModel;
+  sig._provider = p.name;
+  sig._usage = body.usage || null;
+  return sig;
+}
+
+/** Replaces the Claude-only diagnostic. Works for whichever key is set. */
+function diagTestClaude() {
+  var msg;
+  try {
+    var sig = claudeSignal_({
+      note: 'connectivity probe only, do not trade on this',
+      isExpiry: false, underlying: 'NIFTY', spot: 25800, trend: 'flat'
+    });
+    msg = sig._provider + ' OK (' + sig._model + ')\n\n' +
+          'decision: ' + sig.decision + '\nthesis: ' + (sig.thesis || '-');
+  } catch (e) {
+    msg = 'LLM test FAILED\n\n' + e.message;
+  }
+  Logger.log(msg);
+  try {
+    if (SpreadsheetApp.getActive()) {
+      SpreadsheetApp.getUi().alert('LLM test', msg,
+        SpreadsheetApp.getUi().ButtonSet.OK);
+    }
+  } catch (e2) {}
+  return msg;
+}
