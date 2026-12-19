@@ -20,6 +20,7 @@ function onOpen() {
         .addItem('Test Claude', 'diagTestClaude')
         .addItem('Show market snapshot', 'uiShowSnapshot'))
       .addSeparator()
+      .addItem('Run discovery now (triggers + compression)', 'uiDiscoveryNow')
       .addItem('Get a signal now (no order)', 'uiSignalNow')
       .addItem('Scan and trade now', 'uiScanAndTrade')
       .addItem('Refresh dashboard', 'refreshDashboard_')

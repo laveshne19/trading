@@ -227,6 +227,13 @@ function flattenIntraday_(reason) {
 // ---------------------------------------------------------------- reporting
 
 function jobEodReport() {
+  // Discovery runs with the EOD report because both need the day's CLOSES.
+  // Stops and triggers are measured on the close, never an intraday touch:
+  // BANKBARODA traded 289.25 on 9 Dec against a 286.45 stop and closed
+  // 292.45. An intraday rule would have sold the position that went on to pay.
+  try { if (typeof jobDiscovery === 'function') jobDiscovery(); }
+  catch (eDisc) { Logger.log('discovery failed: ' + eDisc.message); }
+
   var rows = readSheet_(SH.TRADELOG).filter(function (r) {
     return String(r.exitDate || '').slice(0, 10) === todayIst_();
   });

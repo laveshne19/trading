@@ -117,8 +117,24 @@ function runGate(c) {
   // rejected the whole short side of the book (8 Dec: eight gated downtrends,
   // zero puts offered). CHOLAFIN 1600 PE against a 1604.06 lower band =
   // -4.06, the SONACOMS 980 error mirrored; the 1700 PE = +95.94, correct.
+  //
+  // Second correction, 18 Dec. When supertrend direction is DOWN the ACTIVE
+  // line is the UPPER band (trailing resistance above price); the value
+  // reported as the "lower band" is the inactive candidate and can sit ABOVE
+  // spot. WAAREEENER that day: spot 2,099.90, stLowerBand 2,240.81 — 141
+  // points ABOVE. Every put then scored hugely negative headroom, including
+  // ones that deserved to pass, so the short side was being rejected for a
+  // reason that was an artefact of the indicator rather than the chart.
+  // Fall back to the structural downside target: the lowest completed weekly
+  // low, which is a level the stock actually traded at.
+  var putTarget = c.stLowerBand;
+  if (!isCall && (!(c.stLowerBand < c.spot))) {
+    var lows = (c.weeklyLows && c.weeklyLows.length)
+      ? c.weeklyLows : [c.spot];
+    putTarget = Math.min.apply(null, lows);
+  }
   var headroom = isCall ? (c.stUpperBand - c.strike)
-                        : (c.strike - c.stLowerBand);
+                        : (c.strike - putTarget);
   add('HEADROOM', headroom > gateCfg_('MIN_HEADROOM_RS'),
       'headroom Rs ' + round2_(headroom),
       'SONACOMS 980 strike vs a 968.25 ceiling; BEL 420 vs 420.66');
@@ -133,10 +149,46 @@ function runGate(c) {
       'CHOLAFIN 1880 CE at 100% time value whipsawed +/-Rs 3,000 on a flat stock');
 
   // ---- 7. IV inflation --------------------------------------------------
+  // The raw day-change is the right test for an OUT-of-the-money option,
+  // whose whole price is time value: if it doubled, volatility repriced.
+  //
+  // It is the WRONG test for an in-the-money option, where a large move can
+  // be pure delta. SUNPHARMA 2100 CE on 18 Dec printed +244% on the day, and
+  // the raw cap brands that inflated. But its TIME VALUE fell from 21.10 to
+  // 4.65: every rupee of the rise was intrinsic, bought by a 4.44% move in
+  // the stock. Meanwhile the 2160 CE, which the raw test treats identically,
+  // saw time value ROSE 7.55 -> 24.30. That one IS inflated.
+  //
+  // So: when we can measure it, judge an option by its time-value component.
+  // Falling or flat time value = delta, allowed. Rising time value = the
+  // option got more expensive in its own right, and the raw cap applies.
+  // With no previous-day data we fall back to the raw cap, which is the
+  // stricter reading.
+  var tvNow = null, tvPrev = null, tvFell = false;
+  var haveTv = (typeof c.prevOptionPrice === 'number' &&
+                typeof c.prevSpot === 'number' &&
+                c.prevOptionPrice > 0);
+  if (haveTv) {
+    var intrNow = isCall ? Math.max(0, c.spot - c.strike)
+                         : Math.max(0, c.strike - c.spot);
+    var intrPrev = isCall ? Math.max(0, c.prevSpot - c.strike)
+                          : Math.max(0, c.strike - c.prevSpot);
+    tvNow = c.ask - intrNow;
+    tvPrev = c.prevOptionPrice - intrPrev;
+    tvFell = tvNow <= tvPrev;
+  }
+  var rawOk = !(c.optionDayChangePct > gateCfg_('MAX_OPTION_DAY_MOVE'));
   add('IV_INFLATION',
-      !(c.optionDayChangePct > gateCfg_('MAX_OPTION_DAY_MOVE')),
-      'option ' + round2_((c.optionDayChangePct || 0) * 100) + '% today vs cap ' +
-        round2_(gateCfg_('MAX_OPTION_DAY_MOVE') * 100) + '%',
+      haveTv ? tvFell : rawOk,
+      haveTv
+        ? ('time value ' + round2_(tvPrev) + ' -> ' + round2_(tvNow) + ' (' +
+           (tvFell ? 'FELL — the move is delta, not vol'
+                   : 'ROSE — the option itself repriced') + '), option ' +
+           round2_((c.optionDayChangePct || 0) * 100) + '% today')
+        : ('option ' + round2_((c.optionDayChangePct || 0) * 100) +
+           '% today vs cap ' +
+           round2_(gateCfg_('MAX_OPTION_DAY_MOVE') * 100) +
+           '% (no prior-day data, raw cap applied)'),
       'ICICIBANK 1700 CE bought at +40%: -Rs 15,750');
 
   // ---- 8. OI paired with price -----------------------------------------
@@ -178,17 +230,25 @@ function runGate(c) {
       '');
 
   // ---- 10. Distance to breakeven, in standard deviations ---------------
-  var qty = c.lotSize;
-  var be = breakevenMove(c.ask, qty, (c.ask - c.bid));
+  // A gate must never throw: a crash is an unhandled NO that looks like a
+  // bug report instead of a verdict. An unknown or zero lot size reached
+  // breakevenMove() and raised "qty must be > 0", which is exactly the case
+  // that matters most — 18 Dec, SUNPHARMA quoted at half its real lot.
+  var qty = Number(c.lotSize) > 0 ? Number(c.lotSize) : 0;
+  var be = qty > 0 ? breakevenMove(c.ask, qty, (c.ask - c.bid))
+                   : { absolute: Infinity, costs: null };
   var bePrice = isCall ? (c.strike + c.ask + be.absolute)
                        : (c.strike - c.ask - be.absolute);
   var movePct = Math.abs(bePrice - c.spot) / c.spot;
   var atrPct = c.spot > 0 ? c.atr / c.spot : 0;
   var sds = (atrPct > 0 && c.daysToExpiry > 0)
     ? movePct / (atrPct * Math.sqrt(c.daysToExpiry)) : Infinity;
-  add('SDS_TO_BREAKEVEN', sds <= gateCfg_('MAX_SDS_TO_BREAKEVEN'),
-      round2_(sds) + ' SD needed vs cap ' + gateCfg_('MAX_SDS_TO_BREAKEVEN') +
-        ' (breakeven ' + round2_(bePrice) + ' after costs)',
+  add('SDS_TO_BREAKEVEN', qty > 0 && sds <= gateCfg_('MAX_SDS_TO_BREAKEVEN'),
+      qty > 0
+        ? (round2_(sds) + ' SD needed vs cap ' +
+           gateCfg_('MAX_SDS_TO_BREAKEVEN') + ' (breakeven ' +
+           round2_(bePrice) + ' after costs)')
+        : 'lot size unknown — cannot compute breakeven, refusing',
       '');
 
   // ---- 11. Direction-specific structure --------------------------------
@@ -197,6 +257,43 @@ function runGate(c) {
   add('WEEKLY_STRUCTURE', struct.ok, struct.detail,
       'ITC: falling highs on a FLAT floor is a triangle on support, not a ' +
       'downtrend. Cost Rs 6,054.75.');
+
+  // ---- 11b. Capitulation low (shorts only) -----------------------------
+  // Outranks the weekly-lows sequence. A low made on a volume spike is where
+  // the sellers finished, not where they began. TATASTEEL 156.70 on 3.4x
+  // volume (1 Dec, put withdrawn, correct); WAAREEENER 2,085.00 on 2.9x
+  // volume (18 Dec, put refused despite three lower highs and four lower
+  // lows). Only runs when weekly volumes are supplied.
+  if (!isCall && c.weeklyVolumes && c.weeklyVolumes.length) {
+    var vs = (typeof volumeSpikeLow_ === 'function')
+      ? volumeSpikeLow_(c.weeklyLows, c.weeklyVolumes)
+      : { isSpike: false, detail: 'volume check unavailable' };
+    add('NO_CAPITULATION_LOW', !vs.isSpike, vs.detail,
+        'TATASTEEL 156.70 on 396.3m shares was a bottom, not a breakdown');
+  }
+
+  // ---- 11c. Position size -----------------------------------------------
+  // The cap that matters is the loss AT THE STOP, not the premium deployed,
+  // and neither can be computed without a real lot size. MOTILALOFS reached
+  // 52% of capital in one position because 775 x 68.00 was never multiplied
+  // out before the trade was named.
+  if (typeof c.priceAtStop === 'number' && typeof sizeCheck_ === 'function') {
+    var lot = (typeof resolveLotSize_ === 'function')
+      ? resolveLotSize_(c.underlying, c.lotSize)
+      : { size: c.lotSize, source: c.lotSize ? 'live' : 'unknown' };
+    add('LOT_SIZE_KNOWN', lot.source !== 'unknown',
+        'lot ' + lot.size + ' (' + lot.source + ')',
+        'SUNPHARMA quoted at 350 when it is 700: the position was double ' +
+        'what I told the user it was');
+    if (lot.source !== 'unknown') {
+      var sz = sizeCheck_({
+        entryPrice: c.ask, priceAtStop: c.priceAtStop,
+        lotSize: lot.size, capital: c.capital
+      });
+      add('POSITION_SIZE', sz.ok, sz.detail,
+          'MOTILALOFS 775 x 68.00 = Rs 52,700 = 52% of the account');
+    }
+  }
 
   // ---- 12. Sector concentration ----------------------------------------
   add('SECTOR_CAP',
