@@ -1,0 +1,162 @@
+{
+ "result_timestamp": "2026-12-21 Monday 06:34:25 PM IST",
+ "result": {
+  "coverage": {
+   "complete": false
+  },
+  "candles": [
+   {
+    "timestamp": "2026-12-21T09:15:00",
+    "open": 25730.15,
+    "high": 25759.5,
+    "low": 25599.6,
+    "close": 25626.1,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:20:00",
+    "open": 25628.8,
+    "high": 25653.0,
+    "low": 25606.1,
+    "close": 25607.2,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:25:00",
+    "open": 25608.9,
+    "high": 25618.2,
+    "low": 25581.05,
+    "close": 25607.65,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:30:00",
+    "open": 25608.9,
+    "high": 25640.35,
+    "low": 25604.7,
+    "close": 25610.9,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:35:00",
+    "open": 25612.55,
+    "high": 25612.55,
+    "low": 25582.9,
+    "close": 25595.7,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:40:00",
+    "open": 25599.35,
+    "high": 25625.2,
+    "low": 25592.9,
+    "close": 25611.25,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:45:00",
+    "open": 25613.75,
+    "high": 25619.0,
+    "low": 25597.8,
+    "close": 25602.55,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:50:00",
+    "open": 25604.5,
+    "high": 25630.4,
+    "low": 25603.45,
+    "close": 25626.25,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T09:55:00",
+    "open": 25629.1,
+    "high": 25649.3,
+    "low": 25611.5,
+    "close": 25615.75,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T10:00:00",
+    "open": 25617.95,
+    "high": 25617.95,
+    "low": 25587.85,
+    "close": 25593.85,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T10:05:00",
+    "open": 25595.45,
+    "high": 25599.2,
+    "low": 25578.45,
+    "close": 25579.5,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T10:10:00",
+    "open": 25582.25,
+    "high": 25582.25,
+    "low": 25564.5,
+    "close": 25565.65,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T10:15:00",
+    "open": 25567.55,
+    "high": 25572.3,
+    "low": 25559.6,
+    "close": 25570.9,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T10:20:00",
+    "open": 25571.8,
+    "high": 25571.85,
+    "low": 25551.1,
+    "close": 25553.65,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T10:25:00",
+    "open": 25555.15,
+    "high": 25590.55,
+    "low": 25553.2,
+    "close": 25582.85,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T10:30:00",
+    "open": 25583.8,
+    "high": 25600.8,
+    "low": 25576.45,
+    "close": 25583.05,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T15:25:00",
+    "open": 25543.75,
+    "high": 25561.75,
+    "low": 25538.2,
+    "close": 25553.7,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T15:30:00",
+    "open": 25553.7,
+    "high": 25553.7,
+    "low": 25553.7,
+    "close": 25553.7,
+    "volume": null
+   },
+   {
+    "timestamp": "2026-12-21T15:35:00",
+    "open": 25553.7,
+    "high": 25562.55,
+    "low": 25553.7,
+    "close": 25562.55,
+    "volume": null
+   }
+  ]
+ }
+}

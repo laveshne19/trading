@@ -214,4 +214,11 @@ __marimo__/
 # Local development and testing files
 test_nyse.py
 scripts/fetch_nyse_tickers.py
-.claude/
+.claude/*
+# the NSE day-trader skills ship with the repo
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/nse-*/
+
+# NSE day trader: personal trading data (rules, journal, candles)
+nse-trader/data/

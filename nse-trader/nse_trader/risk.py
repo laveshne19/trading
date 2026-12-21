@@ -1,0 +1,117 @@
+"""The risk gate. Every entry order passes here before the user sees a ticket.
+
+A BLOCK is final for that order. The rules keep each loss and each day's
+losses small; they do not make a trade win. Exits are never blocked.
+"""
+
+from datetime import timedelta
+
+from . import journal
+from .clock import market_is_open, parse_date, parse_hhmm, today_str
+
+PASS, BLOCK, WARN = "PASS", "BLOCK", "WARN"
+
+KIND_RULE = {"EQ": "equity_intraday", "FUT": "futures"}
+
+
+def _allowed(order, cfg):
+    allow = cfg["allow"]
+    if order["kind"] == "OPT":
+        key = "options_buy" if order["side"] == "BUY" else "options_sell"
+    else:
+        key = KIND_RULE[order["kind"]]
+    return bool(allow.get(key)), key
+
+
+def check(order, cfg, session, events, now, margin_required=None):
+    """Return (verdict, reasons, warnings)."""
+    blocks, warns = [], []
+    day = today_str(now)
+
+    # the trading day, as Groww reported it this morning
+    if not session or session.get("date") != day:
+        blocks.append("no session record for %s: run `day start` with Groww's calendar first" % day)
+    elif not session.get("trading_day"):
+        blocks.append("Groww says %s is not a trading day" % day)
+    elif not market_is_open(now):
+        blocks.append("market is closed at %s IST" % now.strftime("%H:%M"))
+
+    # time window
+    t = now.time()
+    if t < parse_hhmm(cfg["no_entries_before"]):
+        blocks.append("before your first entry time %s" % cfg["no_entries_before"])
+    if t > parse_hhmm(cfg["no_entries_after"]):
+        blocks.append("after your last entry time %s" % cfg["no_entries_after"])
+    flat_by = parse_hhmm(cfg["flat_by"])
+    if (now + timedelta(minutes=15)).time() > flat_by:
+        blocks.append("less than 15 minutes to your square-off time %s" % cfg["flat_by"])
+
+    ok, key = _allowed(order, cfg)
+    if not ok:
+        blocks.append("%s is switched off in your rules (allow.%s)" % (order["kind"], key))
+    if order["underlying"].upper() in [b.upper() for b in cfg.get("blocked", [])]:
+        blocks.append("%s is on your blocked list" % order["underlying"])
+
+    # the plan itself
+    entry, stop, target = order["entry"], order["stop"], order["target"]
+    if stop is None:
+        blocks.append("no stop-loss")
+    elif order["side"] == "BUY" and stop >= entry:
+        blocks.append("stop %.2f is not below the entry %.2f" % (stop, entry))
+    elif order["side"] == "SELL" and stop <= entry:
+        blocks.append("stop %.2f is not above the entry %.2f" % (stop, entry))
+    if order["qty"] <= 0 or order["qty"] % order["lot_size"]:
+        blocks.append("quantity %s is not a whole number of lots of %s" % (order["qty"], order["lot_size"]))
+    risk = abs(entry - stop) if stop is not None else 0
+    rr = abs(target - entry) / risk if risk else 0
+    if rr + 1e-9 < cfg["min_reward_risk"]:
+        blocks.append("reward:risk %.2f is under your %.2f minimum" % (rr, cfg["min_reward_risk"]))
+    if order["max_loss_inr"] > cfg["max_loss_per_trade_inr"] + 0.01:
+        blocks.append("loss at the stop Rs %.0f is over your Rs %s per trade"
+                      % (order["max_loss_inr"], cfg["max_loss_per_trade_inr"]))
+
+    # options specifics
+    if order["kind"] == "OPT":
+        if entry < cfg["min_option_premium"]:
+            blocks.append("premium %.2f under the %.2f minimum" % (entry, cfg["min_option_premium"]))
+        if order.get("expiry"):
+            exp = parse_date(order["expiry"])
+            if exp < now.date():
+                blocks.append("contract expired on %s" % order["expiry"])
+            elif exp == now.date() and t > parse_hhmm(cfg["expiry_day_no_option_buys_after"]):
+                blocks.append("expiry day: no new option buys after %s" % cfg["expiry_day_no_option_buys_after"])
+            elif exp == now.date():
+                warns.append("expiry day: premium decays fast, the stop can be hit by time alone")
+        budget = cfg["capital_inr"] * cfg["max_capital_per_trade_pct"] / 100
+        if order["outlay_inr"] and order["outlay_inr"] > budget + 0.01:
+            blocks.append("premium outlay Rs %.0f is over your Rs %.0f per trade" % (order["outlay_inr"], budget))
+
+    # the day so far
+    summary = journal.day_summary(events, day)
+    if summary["entries"] + len(summary["approved_unfilled"]) >= cfg["max_trades_per_day"]:
+        blocks.append("already %d trade(s) today, your limit is %d"
+                      % (summary["entries"] + len(summary["approved_unfilled"]), cfg["max_trades_per_day"]))
+    lost = -min(summary["realised_pnl_inr"], 0)
+    at_risk = lost + summary["open_risk_inr"] + order["max_loss_inr"]
+    if lost >= cfg["max_daily_loss_inr"]:
+        blocks.append("daily loss limit hit: down Rs %.0f today" % lost)
+    elif at_risk > cfg["max_daily_loss_inr"] + 0.01:
+        blocks.append("today's loss Rs %.0f + open risk Rs %.0f + this trade Rs %.0f is over your Rs %s daily limit"
+                      % (lost, summary["open_risk_inr"], order["max_loss_inr"], cfg["max_daily_loss_inr"]))
+    for t_ in summary["open"]:
+        if t_.get("order", {}).get("symbol") == order["symbol"]:
+            blocks.append("already holding %s" % order["symbol"])
+
+    # money
+    avail = (session or {}).get("available_margin_inr")
+    need = margin_required if margin_required is not None else order.get("outlay_inr")
+    if need is not None and avail is not None and need > avail:
+        blocks.append("needs Rs %.0f, Groww shows Rs %.0f available" % (need, avail))
+    if need is None and order["kind"] in ("EQ", "FUT"):
+        warns.append("margin not checked: pass --margin-required from Groww's margin calculator")
+    if ((session or {}).get("clear_cash_inr") or 0) < 0:
+        warns.append("Groww clear cash is negative (Rs %.0f): interest is likely being charged"
+                     % session["clear_cash_inr"])
+
+    verdict = BLOCK if blocks else PASS
+    return verdict, blocks, warns
