@@ -52,7 +52,11 @@ def parse_bars(payload):
             raise ValueError("candle at %s has high below low" % bar.start)
         bars.append(bar)
     bars.sort(key=lambda b: b.start)
-    return bars
+    # Groww can repeat a candle across pages: keep the last copy of each start time
+    unique = {}
+    for bar in bars:
+        unique[bar.start] = bar
+    return list(unique.values())
 
 
 def session_bars(bars, day):
@@ -63,8 +67,12 @@ def session_bars(bars, day):
 def interval_minutes(bars):
     if len(bars) < 2:
         return 5
-    gaps = [(b.start - a.start).total_seconds() / 60 for a, b in zip(bars, bars[1:])]
-    return int(min(g for g in gaps if g > 0))
+    gaps = [int((b.start - a.start).total_seconds() // 60) for a, b in zip(bars, bars[1:])]
+    gaps = [g for g in gaps if g > 0]
+    if not gaps:
+        return 5
+    # the most common gap, so one missing candle doesn't read as a 10-minute chart
+    return max(set(gaps), key=lambda g: (gaps.count(g), -g))
 
 
 def closed_bars(bars, now, minutes):

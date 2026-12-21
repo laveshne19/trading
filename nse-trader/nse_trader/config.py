@@ -31,6 +31,7 @@ DEFAULTS = {
     "min_option_premium": 5.0,
     "max_option_stop_pct": 40,
     "tick_size": 0.05,
+    "max_signal_age_min": 15,
     "blocked": [],
 }
 

@@ -25,7 +25,7 @@ from .options import pick_strike, strike_step
 from .plan import make_order, make_plan
 from .risk import PASS, check as risk_check
 from .signals import LONG, SHORT, check as signal_check
-from .tickets import is_yes, render
+from .tickets import NO, YES, read_reply, render
 
 SESSION_FILE, SIGNAL_FILE, PLAN_FILE, ORDER_FILE, RISK_FILE = (
     "session.json", "signal.json", "plan.json", "order.json", "risk.json")
@@ -162,7 +162,12 @@ def cmd_strike(args):
 def cmd_plan(args):
     cfg = config_mod.load()
     now = now_ist(args.now)
-    signal = store.read_json(args.signal) if args.signal else _need(SIGNAL_FILE, "run `signal --write` first")
+    if args.signal:
+        signal = store.read_json(args.signal)
+        if not signal:
+            raise SystemExit("no signal in %s" % args.signal)
+    else:
+        signal = _need(SIGNAL_FILE, "run `signal --write` first")
     session = store.read_json(SESSION_FILE, {})
     try:
         plan = make_plan(signal, cfg, args.kind, args.rr if args.rr else cfg["min_reward_risk"], args.stop,
@@ -248,23 +253,33 @@ def cmd_ticket(args):
                                         journal.load(), now, args.margin_required)
         if verdict != PASS:
             raise SystemExit("not approved: risk check now BLOCKS: " + "; ".join(blocks))
-        if any(t_.get("id") == tid for t_ in journal.load() if t_.get("event") == "approved"):
+        done = {t_.get("event") for t_ in journal.load() if t_.get("id") == tid}
+        if "approved" in done:
             raise SystemExit("ticket %s is already approved" % tid)
-        if not is_yes(args.reply):
+        if "declined" in done:
+            raise SystemExit("ticket %s was declined or cancelled: make a new plan if you want this trade" % tid)
+        answer = read_reply(args.reply)
+        if answer == NO:
             journal.append({"at": stamp, "event": "declined", "id": tid, "reply": args.reply})
             print("recorded as NO (%r). Nothing to place." % args.reply)
             return
+        if answer != YES:
+            raise SystemExit("not a clear yes (%r): nothing recorded, ask again" % args.reply)
         journal.append({"at": stamp, "event": "approved", "id": tid, "reply": args.reply, "order": order})
         print("approved %s: place it in the Groww app now, then record the fill:\n"
               "  python3 nse-trader/nse.py ticket fill --id %s --price <fill price>" % (tid, tid))
         return
     if args.action == "fill":
         trade = _find_trade(args.id)
+        if "declined_at" in trade or "approved_at" not in trade:
+            raise SystemExit("ticket %s was not approved: nothing to fill" % trade["id"])
         if "fill_price" in trade:
             raise SystemExit("already filled at %s" % trade["fill_price"])
-        if args.price is None:
-            raise SystemExit("pass --price")
+        if args.price is None or args.price <= 0:
+            raise SystemExit("pass --price with the fill price from Groww")
         qty = args.qty or trade["order"]["qty"]
+        if qty <= 0 or qty > trade["order"]["qty"]:
+            raise SystemExit("fill qty %s must be between 1 and the order's %s" % (qty, trade["order"]["qty"]))
         journal.append({"at": stamp, "event": "filled", "id": trade["id"], "price": args.price, "qty": qty})
         o = trade["order"]
         print("filled %s %d @ %.2f. Now place the stop-loss in Groww: trigger %.2f. Target %.2f. Out by %s."
@@ -416,7 +431,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         args.fn(args)
-    except ValueError as exc:
+    except (ValueError, KeyError, TypeError) as exc:
         raise SystemExit("error: %s" % exc)
 
 

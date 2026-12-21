@@ -90,8 +90,10 @@ ticket." Then:
 python3 nse-trader/nse.py ticket approve --reply "<the user's words, exactly>"
 ```
 
-The approve step re-runs the risk check at that moment and refuses a reply
-that is not a clear yes ("yes but later" is a no).
+The approve step re-runs the risk check at that moment. A clear no ("no",
+"skip", "yes but not now") is logged and that ticket is closed for good: a
+new plan is needed to revisit it. Anything in between ("ok", "sure",
+"hmm") logs nothing: ask once more, plainly, for a yes or a no.
 
 ## After they place it
 

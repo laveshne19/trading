@@ -12,12 +12,25 @@ YES_WORDS = {"yes", "y", "approve", "approved", "confirm", "confirmed", "go", "p
 NO_WORDS = {"no", "n", "cancel", "skip", "stop", "don't", "dont", "wait"}
 
 
-def is_yes(reply):
-    text = re.sub(r"[^a-z' ]", " ", reply.lower()).strip()
+YES, NO, UNCLEAR = "yes", "no", "unclear"
+
+
+def read_reply(reply):
+    """yes, no or unclear. Only an unmistakable yes approves; "ok" or "sure"
+    is unclear, so the user gets asked again instead of being logged as a no."""
+    text = re.sub(r"[^a-z' ]", " ", (reply or "").lower()).strip()
     words = set(text.split())
-    if not text or words & NO_WORDS or "not" in words:
-        return False
-    return text in YES_WORDS or bool(words & {"yes", "approve", "approved", "confirm", "confirmed"})
+    if not text:
+        return UNCLEAR
+    if words & NO_WORDS or "not" in words:
+        return NO
+    if text in YES_WORDS or words & {"yes", "approve", "approved", "confirm", "confirmed"}:
+        return YES
+    return UNCLEAR
+
+
+def is_yes(reply):
+    return read_reply(reply) == YES
 
 
 def _rs(x):

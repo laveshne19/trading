@@ -13,7 +13,8 @@ from . import store
 
 JOURNAL_FILE = "journal.json"
 
-FINGERPRINT_KEYS = ("symbol", "side", "qty", "limit_price", "stop", "target", "kind", "expiry", "created")
+FINGERPRINT_KEYS = ("symbol", "underlying", "segment", "side", "qty", "lot_size", "entry", "limit_price",
+                    "stop", "target", "kind", "expiry", "max_loss_inr", "outlay_inr", "created")
 
 
 def fingerprint(order):
@@ -68,12 +69,18 @@ def pnl(order, fill_price, exit_price, qty):
     return round(sign * (exit_price - fill_price) * qty, 2)
 
 
+def _open_risk(trade):
+    """Loss if an open trade stops out, from its actual fill and quantity."""
+    o = trade["order"]
+    return abs(trade.get("fill_price", o["entry"]) - o["stop"]) * trade.get("fill_qty", o["qty"])
+
+
 def day_summary(events, day):
     ts = trades(events)
     entries = [t for t in ts.values() if str(t.get("filled_at", "")).startswith(day)]
     open_ = [t for t in ts.values() if "fill_price" in t and "exit_price" not in t]
     realised = sum(t.get("pnl_inr") or 0 for t in ts.values() if str(t.get("exited_at", "")).startswith(day))
-    open_risk = sum(t["order"]["max_loss_inr"] for t in open_ if "order" in t)
+    open_risk = sum(_open_risk(t) for t in open_ if "order" in t)
     approved_unfilled = [t for t in ts.values()
                          if str(t.get("approved_at", "")).startswith(day)
                          and "fill_price" not in t and "declined_at" not in t]

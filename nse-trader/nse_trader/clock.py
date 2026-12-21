@@ -22,6 +22,11 @@ def now_ist(override=None):
 
 def parse_ist(text):
     text = text.strip().replace("T", " ")
+    if text.endswith("Z"):
+        # UTC: move to IST
+        return parse_ist(text[:-1]) + IST.utcoffset(None)
+    if text[-6:] in ("+05:30",) or text[-5:] == "+0530":
+        text = text[:-6] if text[-6] == "+" else text[:-5]
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
         try:
             return datetime.strptime(text, fmt)

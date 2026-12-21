@@ -47,6 +47,20 @@ def underlying_stop(signal, rule, entry):
     raise ValueError("stop rule must be or-mid, or-far, price:X or pct:X")
 
 
+def _check_fresh(signal, now, max_age_min):
+    """A plan built on a signal's price must use a signal from the last few minutes."""
+    stamp = signal.get("time") or signal.get("checked_at")
+    if not stamp:
+        raise ValueError("signal has no time: run `signal --write` again")
+    when = datetime.strptime(stamp[:16], "%Y-%m-%d %H:%M")
+    if when.date() != now.date():
+        raise ValueError("signal is from %s, not today: run `signal --write` again" % when.date())
+    age = (now - when).total_seconds() / 60
+    if age > max_age_min:
+        raise ValueError("signal fired %d minutes ago (limit %d): price has moved, re-check it "
+                         "or pass --entry with a fresh price" % (age, max_age_min))
+
+
 def make_plan(signal, cfg, kind, rr, stop_rule="or-mid", symbol=None, entry=None,
               premium=None, delta=None, lot_size=None, expiry=None, option_type=None,
               strike=None, now=None):
@@ -54,6 +68,8 @@ def make_plan(signal, cfg, kind, rr, stop_rule="or-mid", symbol=None, entry=None
         raise ValueError("kind must be EQ, FUT or OPT")
     if signal.get("status") != "triggered" and entry is None:
         raise ValueError("signal has not triggered; pass --entry to plan ahead")
+    if entry is None and now is not None:
+        _check_fresh(signal, now, cfg["max_signal_age_min"])
     direction = signal.get("direction")
     if direction not in (LONG, SHORT):
         raise ValueError("signal has no direction")
@@ -96,9 +112,9 @@ def make_plan(signal, cfg, kind, rr, stop_rule="or-mid", symbol=None, entry=None
         risk = abs(plan["entry"] - plan["stop"])
         plan["target"] = round_tick(plan["entry"] + sign * rr * risk, tick, "up" if direction == LONG else "down")
         plan["risk_per_unit"] = round(risk, 2)
-        plan["lot_size"] = int(lot_size) if kind == "FUT" else 1
         if kind == "FUT" and not lot_size:
             raise ValueError("FUT needs --lot-size")
+        plan["lot_size"] = int(lot_size) if kind == "FUT" else 1
         if expiry:
             plan["expiry"] = expiry
         return plan
@@ -143,11 +159,35 @@ def make_plan(signal, cfg, kind, rr, stop_rule="or-mid", symbol=None, entry=None
     return plan
 
 
-def size(plan, cfg, available_margin=None):
+def worst_fill(plan, cfg, limit_buffer_ticks=0):
+    """The limit price: the worst price the entry can fill at."""
+    buffer = limit_buffer_ticks * cfg["tick_size"]
+    limit = plan["entry"] + buffer if plan["side"] == "BUY" else plan["entry"] - buffer
+    return round(limit, 2)
+
+
+def economics(order):
+    """Loss at the stop, premium outlay and notional, from the order's own prices.
+
+    Measured from the limit price (the worst fill), never trusted from stored
+    totals, so the risk gate sees the real numbers even if a file was edited.
+    """
+    fill = order.get("limit_price") or order["entry"]
+    qty = order["qty"]
+    loss = abs(fill - order["stop"]) * qty if order.get("stop") is not None else float("inf")
+    return {
+        "max_loss_inr": round(loss, 2),
+        "outlay_inr": round(fill * qty, 2) if order["kind"] == "OPT" else None,
+        "notional_inr": round(fill * qty, 2),
+        "lots": qty // order["lot_size"] if order.get("lot_size") else None,
+    }
+
+
+def size(plan, cfg, available_margin=None, fill=None):
     """Whole lots/shares inside every limit. Returns (qty_units, lots, decided_by, notes)."""
-    risk = plan["risk_per_unit"]
+    price = plan["entry"] if fill is None else fill
+    risk = abs(price - plan["stop"])
     lot = plan["lot_size"]
-    price = plan["entry"]
     by = {}
     by["max loss"] = math.floor(cfg["max_loss_per_trade_inr"] / (risk * lot) + 1e-9)
     budget = cfg["capital_inr"] * cfg["max_capital_per_trade_pct"] / 100
@@ -170,31 +210,28 @@ def size(plan, cfg, available_margin=None):
 
 
 def make_order(plan, cfg, available_margin=None, limit_buffer_ticks=0):
-    qty, lots, decided_by, notes = size(plan, cfg, available_margin)
+    limit = worst_fill(plan, cfg, limit_buffer_ticks)
+    if (plan["side"] == "BUY" and limit <= plan["stop"]) or (plan["side"] == "SELL" and limit >= plan["stop"]):
+        raise ValueError("limit %.2f is past the stop %.2f" % (limit, plan["stop"]))
+    qty, lots, decided_by, notes = size(plan, cfg, available_margin, fill=limit)
     if qty == 0:
         raise ValueError("no size fits: " + "; ".join(notes))
-    product = "MIS"
-    tick = cfg["tick_size"]
-    buffer = limit_buffer_ticks * tick
-    limit = plan["entry"] + buffer if plan["side"] == "BUY" else plan["entry"] - buffer
     order = {
         "symbol": plan["symbol"],
         "underlying": plan["underlying"],
         "kind": plan["kind"],
         "segment": "CASH" if plan["kind"] == "EQ" else "FNO",
         "side": plan["side"],
-        "product": product,
+        "product": "MIS",
         "order_type": "LIMIT",
-        "limit_price": round(limit, 2),
+        "limit_price": limit,
         "qty": qty,
         "lots": lots if plan["kind"] != "EQ" else None,
         "lot_size": plan["lot_size"],
         "entry": plan["entry"],
         "stop": plan["stop"],
         "target": plan["target"],
-        "max_loss_inr": round(plan["risk_per_unit"] * qty, 2),
-        "reward_inr": round(abs(plan["target"] - plan["entry"]) * qty, 2),
-        "outlay_inr": round(plan["entry"] * qty, 2) if plan["kind"] == "OPT" else None,
+        "reward_inr": round(abs(plan["target"] - limit) * qty, 2),
         "expiry": plan.get("expiry"),
         "flat_by": plan["flat_by"],
         "sized_by": decided_by,
@@ -203,4 +240,7 @@ def make_order(plan, cfg, available_margin=None, limit_buffer_ticks=0):
         "view": plan["view"],
         "created": plan["created"],
     }
+    econ = economics(order)
+    order["max_loss_inr"] = econ["max_loss_inr"]
+    order["outlay_inr"] = econ["outlay_inr"]
     return order

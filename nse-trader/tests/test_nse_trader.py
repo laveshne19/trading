@@ -24,7 +24,9 @@ from nse_trader.options import pick_strike, strike_step  # noqa: E402
 from nse_trader.plan import make_order, make_plan, round_tick  # noqa: E402
 from nse_trader.risk import BLOCK, PASS, check as risk_check  # noqa: E402
 from nse_trader.signals import LONG, SHORT, check as signal_check  # noqa: E402
-from nse_trader.tickets import is_yes, render  # noqa: E402
+from nse_trader.clock import parse_ist  # noqa: E402
+from nse_trader.candles import interval_minutes  # noqa: E402
+from nse_trader.tickets import is_yes, read_reply, render  # noqa: E402
 
 NIFTY = json.loads((HERE / "fixtures" / "nifty-2026-12-21-5m.json").read_text())
 RELIANCE = json.loads((HERE / "fixtures" / "reliance-2026-12-21-5m.json").read_text())
@@ -77,6 +79,21 @@ class CandleTests(unittest.TestCase):
         self.assertAlmostEqual(vwap(parse_bars(RELIANCE)[:3]), 1240.73, places=2)
 
 
+    def test_duplicate_candles_are_dropped(self):
+        rows = NIFTY["result"]["candles"]
+        bars = parse_bars(rows + rows[:3])
+        self.assertEqual(len(bars), 19)
+        self.assertEqual(interval_minutes(session_bars(bars, at("10:00").date())), 5)
+
+    def test_one_missing_candle_keeps_five_minute_step(self):
+        rows = [r for i, r in enumerate(NIFTY["result"]["candles"]) if i != 4]
+        self.assertEqual(interval_minutes(parse_bars(rows)), 5)
+
+    def test_timestamps_with_zone(self):
+        self.assertEqual(parse_ist("2026-12-21T09:15:00+05:30"), at("09:15"))
+        self.assertEqual(parse_ist("2026-12-21T03:45:00Z").replace(tzinfo=None), at("09:15"))
+
+
 class SignalTests(unittest.TestCase):
     def test_forming_before_range_completes(self):
         self.assertEqual(signal_check(parse_bars(NIFTY), "NIFTY", at("09:28"), CFG).status, "forming")
@@ -113,6 +130,15 @@ class SignalTests(unittest.TestCase):
         sig = signal_check(bars, "RELIANCE", at("10:05"), CFG, require_vwap=True)
         self.assertEqual((sig.direction, sig.time, sig.price), (SHORT, "2026-12-21 09:45", 1236.3))
         self.assertLess(sig.price, sig.vwap)
+
+    def test_vwap_filter_uses_vwap_at_the_break(self):
+        # an impossible VWAP side (long only, price below VWAP all morning) never triggers,
+        # and says why instead of silently waiting
+        bars = parse_bars(RELIANCE)
+        sig = signal_check(bars, "RELIANCE", at("10:05"), CFG, setup="level", directions=(LONG,),
+                           level_high=1200.0, require_vwap=True)
+        self.assertEqual(sig.status, "waiting")
+        self.assertIn("VWAP", sig.note)
 
     def test_no_data_for_another_day(self):
         self.assertEqual(signal_check(parse_bars(NIFTY), "NIFTY", at("10:12", "2026-12-22"), CFG).status, "no_data")
@@ -172,8 +198,8 @@ class PlanTests(unittest.TestCase):
             make_plan(nifty_short_signal(), CFG, "EQ", 1.5, "price:25500")
 
     def test_equity_short_plan_and_size(self):
-        sig = signal_check(parse_bars(RELIANCE), "RELIANCE", at("10:05"), CFG).to_dict()
-        plan = make_plan(sig, CFG, "EQ", 2, "price:1240", now=at("10:05"))
+        sig = signal_check(parse_bars(RELIANCE), "RELIANCE", at("09:55"), CFG).to_dict()
+        plan = make_plan(sig, CFG, "EQ", 2, "price:1240", now=at("09:55"))
         self.assertEqual((plan["side"], plan["stop"], plan["target"]), ("SELL", 1240.0, 1228.9))
         # loss alone allows 405 (1500 / 3.70) but Rs 3 lakh max order value caps it at 242
         order = make_order(plan, CFG)
@@ -185,6 +211,23 @@ class PlanTests(unittest.TestCase):
     def test_lottery_premium_refused(self):
         with self.assertRaises(ValueError):
             opt_order(premium=3.0)
+
+    def test_stale_signal_refused(self):
+        with self.assertRaises(ValueError):
+            opt_order(now=at("10:40"))
+        with self.assertRaises(ValueError):
+            opt_order(now=at("10:12", day="2026-12-22"))
+
+    def test_padded_limit_still_fits_max_loss(self):
+        cfg = config_mod.merged({"max_loss_per_trade_inr": 1000})
+        order = opt_order(cfg=cfg)
+        self.assertLessEqual(order["max_loss_inr"], 1000)
+        self.assertAlmostEqual(order["max_loss_inr"], abs(order["limit_price"] - order["stop"]) * order["qty"], places=2)
+
+    def test_futures_need_lot_size(self):
+        with self.assertRaises(ValueError):
+            make_plan(nifty_short_signal(), config_mod.merged({"allow": {"futures": True}}), "FUT", 1.5,
+                      "price:25610", symbol="NIFTYFUT", now=at("10:12"))
 
     def test_untriggered_signal_needs_entry(self):
         sig = signal_check(parse_bars(NIFTY), "NIFTY", at("10:07"), CFG).to_dict()
@@ -253,6 +296,29 @@ class RiskTests(unittest.TestCase):
         blocks = risk_check(order, CFG, session(), many, at("10:12"))[1]
         self.assertTrue(any("trade(s) today" in b for b in blocks))
 
+    def test_tampered_order_is_recomputed(self):
+        order = dict(opt_order(), qty=650, lots=10, max_loss_inr=1.0)
+        blocks = risk_check(order, CFG, session(), [], at("10:12"))[1]
+        self.assertTrue(any("loss at the stop" in b for b in blocks))
+
+    def test_lot_cap(self):
+        cfg = config_mod.merged({"max_lots_per_order": 1, "max_loss_per_trade_inr": 100000,
+                                 "max_daily_loss_inr": 200000})
+        order = dict(opt_order(), qty=130, lots=2)
+        blocks = risk_check(order, cfg, session(), [], at("10:12"))[1]
+        self.assertTrue(any("lots is over" in b for b in blocks))
+
+    def test_margin_counts_open_trades(self):
+        order = opt_order()
+        held = [{"at": "2026-12-21 09:40", "event": "approved", "id": "a", "order": dict(order, symbol="X")}]
+        need = order["limit_price"] * order["qty"]
+        blocks = risk_check(order, CFG, session(margin=need * 1.5), held, at("10:12"))[1]
+        self.assertTrue(any("available" in b for b in blocks))
+
+    def test_missing_margin_warns(self):
+        warns = risk_check(opt_order(), CFG, session(margin=None), [], at("10:12"))[2]
+        self.assertTrue(any("no available margin" in w for w in warns))
+
     def test_negative_cash_warns(self):
         warns = risk_check(opt_order(), CFG, session(cash=-31500.58), [], at("10:12"))[2]
         self.assertTrue(any("negative" in w for w in warns))
@@ -264,6 +330,8 @@ class TicketAndMonitorTests(unittest.TestCase):
             self.assertTrue(is_yes(r), r)
         for r in ("no", "yes but not now", "wait", "", "maybe", "cancel it"):
             self.assertFalse(is_yes(r), r)
+        self.assertEqual([read_reply(r) for r in ("ok", "sure", "", "no", "yes")],
+                         ["unclear", "unclear", "unclear", "no", "yes"])
 
     def test_render_shows_groww_fields(self):
         text = render(opt_order(), "PASS", [], [], "abc")
@@ -283,6 +351,12 @@ class TicketAndMonitorTests(unittest.TestCase):
         self.assertEqual(status(trade, 99.0, at("15:11"), CFG)["action"], "SQUARE OFF NOW")
         short = {"id": "y", "order": dict(opt_order(), side="SELL", stop=110.0, target=70.0), "fill_price": 95.0}
         self.assertEqual(status(short, 111.0, at("10:40"), CFG)["action"], "STOP HIT")
+
+    def test_missing_price_never_hides_square_off(self):
+        trade = {"id": "x", "order": opt_order(), "fill_price": 95.5, "fill_qty": 65}
+        self.assertEqual(status(trade, None, at("10:40"), CFG)["action"], "NO PRICE")
+        self.assertEqual(status(trade, None, at("15:02"), CFG)["action"], "SQUARE OFF SOON")
+        self.assertEqual(status(trade, None, at("15:11"), CFG)["action"], "SQUARE OFF NOW")
 
 
 class CliTests(unittest.TestCase):
@@ -334,6 +408,36 @@ class CliTests(unittest.TestCase):
         self.prepare()
         self.run_cli("risk", "--write", "--now", "2026-12-21 10:12")
         self.assertIn("NOT READY", self.run_cli("ticket", "show", "--now", "2026-12-22 10:12"))
+
+    def test_unclear_reply_records_nothing(self):
+        self.prepare()
+        self.run_cli("risk", "--write", "--now", "2026-12-21 10:12")
+        with self.assertRaises(SystemExit):
+            self.run_cli("ticket", "approve", "--reply", "ok", "--now", "2026-12-21 10:13")
+        self.assertEqual(journal.load(), [])
+        self.assertIn("approved", self.run_cli("ticket", "approve", "--reply", "yes", "--now", "2026-12-21 10:13"))
+
+    def test_declined_ticket_cannot_be_approved_or_filled(self):
+        self.prepare()
+        self.run_cli("risk", "--write", "--now", "2026-12-21 10:12")
+        self.run_cli("ticket", "approve", "--reply", "no", "--now", "2026-12-21 10:13")
+        with self.assertRaises(SystemExit):
+            self.run_cli("ticket", "approve", "--reply", "yes", "--now", "2026-12-21 10:14")
+        tid = journal.load()[0]["id"]
+        with self.assertRaises(SystemExit):
+            self.run_cli("ticket", "fill", "--id", tid, "--price", "95", "--now", "2026-12-21 10:14")
+
+    def test_fill_qty_over_order_refused(self):
+        self.prepare()
+        self.run_cli("risk", "--write", "--now", "2026-12-21 10:12")
+        self.run_cli("ticket", "approve", "--reply", "yes", "--now", "2026-12-21 10:13")
+        with self.assertRaises(SystemExit):
+            self.run_cli("ticket", "fill", "--price", "95.5", "--qty", "130", "--now", "2026-12-21 10:14")
+
+    def test_missing_signal_file_is_a_clean_error(self):
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_cli("plan", "--kind", "EQ", "--signal", os.path.join(self.tmp.name, "nope.json"))
+        self.assertIn("no signal", str(ctx.exception))
 
     def test_config_set_validates(self):
         self.run_cli("config", "init")
