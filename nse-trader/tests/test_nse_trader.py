@@ -315,6 +315,14 @@ class RiskTests(unittest.TestCase):
         blocks = risk_check(order, CFG, session(margin=need * 1.5), held, at("10:12"))[1]
         self.assertTrue(any("available" in b for b in blocks))
 
+    def test_sold_option_needs_groww_margin(self):
+        cfg = config_mod.merged({"allow": {"options_sell": True}})
+        order = dict(opt_order(), side="SELL", stop=110.0, target=72.0)
+        blocks = risk_check(order, cfg, session(), [], at("10:12"))[1]
+        self.assertTrue(any("margin figure" in b for b in blocks))
+        blocks = risk_check(order, cfg, session(), [], at("10:12"), margin_required=200000)[1]
+        self.assertTrue(any("available" in b for b in blocks))
+
     def test_missing_margin_warns(self):
         warns = risk_check(opt_order(), CFG, session(margin=None), [], at("10:12"))[2]
         self.assertTrue(any("no available margin" in w for w in warns))

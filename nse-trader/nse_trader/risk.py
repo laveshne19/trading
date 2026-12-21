@@ -117,7 +117,12 @@ def check(order, cfg, session, events, now, margin_required=None):
     avail = (session or {}).get("available_margin_inr")
     used = sum((economics(t_["order"])["outlay_inr"] or 0)
                for t_ in summary["open"] + summary["approved_unfilled"] if "order" in t_)
-    need = margin_required if margin_required is not None else econ["outlay_inr"]
+    leveraged = order["kind"] == "FUT" or (order["kind"] == "OPT" and order["side"] == "SELL")
+    if leveraged and margin_required is None:
+        # premium or price x qty is far below what Groww blocks for these: never guess
+        blocks.append("futures and option selling need Groww's margin figure: "
+                      "pass --margin-required from calculate_fno_margin")
+    need = margin_required if margin_required is not None else (None if leveraged else econ["outlay_inr"])
     if avail is None:
         warns.append("no available margin recorded: run `day start --available-margin` from Groww")
     elif need is not None and need > avail - used:
