@@ -693,3 +693,64 @@ OHLC candles, it cannot see orders, whatever it is called.
 **Corollary — state the OI footprint explicitly in every trade given from here.** The user wants
 to see what big money is doing. We can actually show them: OI change paired with option price
 direction and underlying direction, per strike. That is the real footprint and it costs nothing.
+
+## THE MANDATE IS MONEY, NOT AN INSTRUMENT (set 21 Dec 2026, user instruction)
+
+Verbatim in substance: *"We are just here to make money... not interested only in
+options or only in the call trades or only in the put trades. It is a whole game of
+money only. We will bet in the share market, in the options or in the stocks, so as
+simple as that, where we can make money... You must think that it is your money only."*
+
+So the instrument is a CHOICE, not a given. Every scan from here considers:
+
+```
+CASH LONG     buy the stock. No expiry, no theta, no lot size. A 2% move pays 2%.
+CASH SHORT    sell the stock — INTRADAY ONLY. See the hard constraint below.
+FUTURES       long or short, held overnight, ~5x leverage, UNLIMITED loss.
+CALL          long exposure, capped loss, decays daily.
+PUT           short exposure, capped loss, decays daily, held overnight.
+```
+
+**Pick by what the setup actually needs:**
+- A slow grinding trend over weeks -> CASH. Options bleed on a stock that moves 0.5%/day.
+- A fast move inside 1-3 weeks -> OPTION. Leverage earns its theta.
+- Downside held overnight -> PUT or SHORT FUTURE. Never a cash short (see below).
+- A move under ~3% -> almost always CASH. An OTM option needs the move plus its premium.
+
+The user's own words for the small-cap case: *"if a stock is 20 rupees, 50 rupees and
+it is constantly falling, we will place a sell order now and exit after some time."*
+That is a real trade and the answer is usually cash or futures, not an option, because
+a Rs 20 stock has no liquid option chain.
+
+### HARD CONSTRAINT — you cannot carry a cash short in India
+
+SEBI permits intraday short selling only. A stock sold without owning it MUST be
+squared off the same session; there is no delivery short. If it is not squared off it
+goes to auction settlement, which is penal.
+
+So when the thesis is "this falls over the next days or weeks", the instrument is:
+```
+PUT option        defined loss, needs a liquid chain
+SHORT FUTURE      no decay, but UNLIMITED loss and daily mark-to-market margin
+INTRADAY SHORT    only if the whole move is expected inside one session
+```
+Never tell the user to "sell the stock and exit in a few days". It is not a trade that
+exists. Say which of the three it actually is.
+
+### Cash positions still need a stop and a size
+
+The absence of expiry is not the absence of risk. A cash long with no stop is how a
+portfolio quietly becomes a bag of losers (TATSILV -20.23%, ARE&M -31.08%, SEACOAST
+-82.87% and untradeable). Every cash trade carries the same written stop, target and
+rupee risk as an option trade. The gate's structure rules (weekly highs for a long,
+weekly lows for a short, ADX, DI) apply unchanged — only the instrument changes.
+
+### Scan WIDE, not just the F&O leaders
+
+The user: *"You are only scanning the main threads, the main stocks. There are many
+small stocks like Swiggy and Paytm that are constantly falling or constantly growing."*
+Correct, and the F&O gainer/loser feed is a narrow window onto roughly 200 names. From
+here the scan also covers the newer listings and mid-caps that trend hardest and are
+often cash-only: SWIGGY, PAYTM, ETERNAL, NYKAA, OLAELEC, DELHIVERY, POLICYBZR,
+MOBIKWIK, IXIGO, FIRSTCRY, HONASA and the like. Many have no usable option chain,
+which is exactly why the cash instrument matters.
