@@ -52,5 +52,49 @@ class DashboardRenderTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;", page)
 
 
+class DashboardControlTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"NSE_TRADER_DATA": self.tmp.name, "NTFY_TOPIC": ""})
+        self.env.start()
+        import threading
+        from http.server import ThreadingHTTPServer
+        self.pw = "correct-horse-battery"
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.make_handler(self.pw))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def post(self, data, password=None):
+        import urllib.request, urllib.error, urllib.parse
+        req = urllib.request.Request(self.base + "/control", data=urllib.parse.urlencode(data).encode(),
+                                     headers={"Authorization": basic(password or self.pw)})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            return opener.open(req).status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    def test_stop_and_resume_with_token(self):
+        from nse_trader.bot.state import kill_status
+        token = dashboard.control_token(self.pw)
+        self.assertEqual(self.post({"token": token, "action": "stop"}), 200)
+        self.assertEqual(kill_status(), "stop")
+        self.post({"token": token, "action": "resume"})
+        self.assertIsNone(kill_status())
+
+    def test_refuses_bad_token_action_or_password(self):
+        from nse_trader.bot.state import kill_status
+        self.assertEqual(self.post({"token": "nope", "action": "stop"}), 403)
+        self.assertEqual(self.post({"token": dashboard.control_token(self.pw), "action": "rm"}), 403)
+        self.assertEqual(self.post({"token": dashboard.control_token(self.pw), "action": "stop"},
+                                   password="wrong-password-123"), 401)
+        self.assertIsNone(kill_status())
+
+
 if __name__ == "__main__":
     unittest.main()

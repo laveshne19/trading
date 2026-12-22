@@ -7,6 +7,7 @@ export TZ=Asia/Kolkata PYTHONUNBUFFERED=1
 CODE=/opt/code/nse-trader
 cd "$CODE" || exit 1
 [ -e data ] || ln -s /data data
+: > data/last_run.log  # fresh log on every start, so old errors do not linger on the dashboard
 
 # Hostinger caps each environment value at 256 characters and Groww keys are
 # longer, so a key can be split into NAME_1, NAME_2, ... and is joined here.

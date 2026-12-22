@@ -12,13 +12,14 @@ import hmac
 import html
 import json
 import os
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .. import config as config_mod
 from .. import store
 from ..clock import now_ist, today_str
 from .creds import redact
-from .state import BotState, kill_status
+from .state import BotState, kill_status, set_kill
 
 DEFAULT_PORT = 8095
 EVENTS_SHOWN = 40
@@ -125,11 +126,15 @@ table { width:100%%; border-collapse: collapse; font-size: 13px; font-variant-nu
 th, td { text-align:left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; } .empty { color: var(--muted); }
 .scroll { overflow-x: auto; }
+form.ctl { display:inline-block; margin: 8px 8px 0 0; }
+button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+         background: var(--card); color: var(--ink); cursor: pointer; }
+button.stop { border-color: var(--bad); color: var(--bad); }
 pre { margin:0; white-space: pre-wrap; font-size: 12px; color: var(--muted); }
 </style></head><body><main>
 <h1>nse-trader bot <span class="tag %(mode_class)s">%(mode)s</span></h1>
 <div class="sub">%(as_of)s &middot; refreshes every %(refresh)ds &middot; read-only</div>
-<div class="card">%(status)s</div>
+<div class="card">%(status)s%(controls)s</div>
 <div class="grid">
   <div class="card"><div class="label">Today's booked P&amp;L</div><div class="value %(pnl_class)s">%(pnl)s</div></div>
   <div class="card"><div class="label">Entries today</div><div class="value">%(entries)s / %(max_trades)s</div></div>
@@ -148,7 +153,28 @@ pre { margin:0; white-space: pre-wrap; font-size: 12px; color: var(--muted); }
 </main></body></html>"""
 
 
-def render(snap):
+CONTROL_ACTIONS = {"stop": "stop", "flatten": "flatten", "resume": None}
+
+
+def control_token(password):
+    """Per-password form token, so another site cannot post to /control (CSRF)."""
+    return hmac.new(password.encode(), b"nse-trader-control", "sha256").hexdigest()[:32]
+
+
+def _controls(snap, token):
+    if not token:
+        return ""
+    def button(action, label, cls=""):
+        return ('<form class="ctl" method="post" action="/control">'
+                '<input type="hidden" name="token" value="%s"><input type="hidden" name="action" value="%s">'
+                '<button type="submit" class="%s">%s</button></form>' % (token, action, cls, label))
+    if snap["kill_switch"]:
+        return "<div>" + button("resume", "Start bot again") + "</div>"
+    return "<div>" + button("stop", "Stop new trades", "stop") + \
+        button("flatten", "Stop and close bot trades", "stop") + "</div>"
+
+
+def render(snap, token=""):
     pnl = float(snap["realised_pnl_inr"] or 0)
     limits = snap["limits"]
     bits = []
@@ -161,7 +187,7 @@ def render(snap):
     return PAGE % {
         "refresh": REFRESH_SECONDS, "mode": snap["mode"].upper(),
         "mode_class": "bad" if snap["mode"] == "live" else "ok", "as_of": html.escape(snap["as_of"]),
-        "status": " ".join(bits), "pnl": _money(pnl), "pnl_class": "good" if pnl >= 0 else "bad",
+        "status": " ".join(bits), "controls": _controls(snap, token), "pnl": _money(pnl), "pnl_class": "good" if pnl >= 0 else "bad",
         "entries": snap["entries_today"], "max_trades": limits.get("max_trades_per_day"),
         "per_trade": _money(limits.get("max_loss_per_trade_inr")),
         "per_day": _money(limits.get("max_daily_loss_inr")),
@@ -216,8 +242,26 @@ def make_handler(password):
             if self.path.startswith("/api/status"):
                 return self._send(200, json.dumps(snap, default=str), "application/json")
             if self.path in ("/", "/index.html"):
-                return self._send(200, render(snap), "text/html; charset=utf-8")
+                return self._send(200, render(snap, control_token(password)), "text/html; charset=utf-8")
             return self._send(404, "Not found", "text/plain; charset=utf-8")
+
+        def do_POST(self):
+            if not authorized(self.headers.get("Authorization"), password):
+                return self._send(401, "Password required", "text/plain; charset=utf-8")
+            if self.path != "/control":
+                return self._send(404, "Not found", "text/plain; charset=utf-8")
+            length = min(int(self.headers.get("Content-Length") or 0), 1024)
+            form = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
+            token = (form.get("token") or [""])[0]
+            action = (form.get("action") or [""])[0]
+            if not hmac.compare_digest(token.encode(), control_token(password).encode()) \
+                    or action not in CONTROL_ACTIONS:
+                return self._send(403, "Refused", "text/plain; charset=utf-8")
+            set_kill(CONTROL_ACTIONS[action])
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
     return Handler
 
