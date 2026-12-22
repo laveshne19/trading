@@ -1,17 +1,17 @@
-"""Market research for the dashboard: movers, overnight (BTST) picks, crude and headlines.
+"""Market research for the dashboard: live prices, deep analysis, picks, sectors and news.
 
-Runs on the server in its own loop (python -m nse_trader.bot.research), every
-REFRESH_SEC in market hours and once an hour outside them, and writes
-data/research.json for the dashboard to show. It only reads market data: it
-never places, changes or cancels an order.
+Runs on the server in its own loop (python -m nse_trader.bot.research). It only
+reads public market data and headlines; it never places, changes or cancels an
+order, and the bot does not trade on these prices.
 
-What it builds:
-  * indices      NIFTY / BANKNIFTY last price and day change
-  * movers       day change of every name on the bot's watchlists, ranked
-  * picks        BTST call/put setups from the same rules the bot trades
-                 (strategies.btst.evaluate), with the nearest liquid option
-  * crude        MCX crude day change and which oil-linked names it favours
-  * news         market headlines from Google News RSS (title, source, link)
+Files it writes (in the data folder):
+  live.json       every LIVE_SEC in market hours: last price, change and a 5-minute
+                  sparkline for indices, Brent, India VIX and ~60 F&O stocks
+  research.json   every DEEP_SEC: per-stock deep analysis (analysis.analyze), sector
+                  strength, breadth, overnight (BTST) picks, gainers/losers, news
+
+Prices come from the public feed in marketfeed.py, because Groww serves market
+data only with a paid Trading API subscription.
 """
 
 import time
@@ -22,119 +22,23 @@ from urllib.request import Request, urlopen
 
 from .. import store
 from ..clock import now_ist
-from ..config import load as load_config
-from .broker import BrokerError
-from .context import MarketContext
-from .creds import Credentials, get_logger, load_dotenv
-from .strategies.btst import evaluate as btst_evaluate
+from . import analysis, marketfeed
+from .creds import get_logger
 
-REFRESH_SEC = 300
-IDLE_SEC = 3600
+LIVE_SEC = 30
+DEEP_SEC = 300
+NEWS_SEC = 900
+IDLE_SEC = 900
 NEWS_TIMEOUT = 10
 NEWS_MAX = 12
 RESEARCH_FILE = "research.json"
-INDICES = ("NIFTY", "BANKNIFTY")
-EXTRA_FNO = ("DIVISLAB", "LAURUSLABS", "GLENMARK", "SUNPHARMA", "CIPLA", "DRREDDY", "AUROPHARMA",
-             "TATAMOTORS", "MARUTI", "AXISBANK", "KOTAKBANK", "BAJFINANCE", "LT", "TITAN", "CUMMINSIND")
-NEWS_QUERIES = ("NSE stock market India today", "Nifty Sensex", "crude oil price India")
-
-
-def universe(cfg):
-    bot = cfg["bot"]
-    names = list(bot.get("btst_watchlist", [])) + list(bot.get("orb_watchlist", [])) + list(EXTRA_FNO)
-    seen, out = set(), []
-    for n in names:
-        if n not in seen and n not in INDICES:
-            seen.add(n)
-            out.append(n)
-    return out
-
-
-def movers(broker, names):
-    rows = []
-    for sym in names:
-        try:
-            pct = broker.day_change_pct("NSE", "CASH", sym)
-        except BrokerError:
-            continue
-        rows.append({"symbol": sym, "change_pct": round(float(pct), 2)})
-    if rows:
-        prices = {}
-        try:
-            prices = broker.ltp([("NSE", "CASH", r["symbol"]) for r in rows])
-        except BrokerError:
-            pass
-        for r in rows:
-            r["ltp"] = prices.get(r["symbol"])
-    rows.sort(key=lambda r: r["change_pct"], reverse=True)
-    return rows
-
-
-def indices(broker):
-    out = []
-    for sym in INDICES:
-        row = {"symbol": sym}
-        try:
-            row["change_pct"] = round(float(broker.day_change_pct("NSE", "CASH", sym)), 2)
-        except BrokerError:
-            row["change_pct"] = None
-        try:
-            row["ltp"] = broker.ltp([("NSE", "CASH", sym)]).get(sym)
-        except BrokerError:
-            row["ltp"] = None
-        out.append(row)
-    return out
-
-
-def picks(broker, cfg, now, names, limit=6):
-    """BTST setups by the bot's own rules, best first (closest to the day's high/low)."""
-    ctx = MarketContext(broker, cfg, now)
-    found = []
-    for sym in list(INDICES) + list(names):
-        try:
-            setup, why = btst_evaluate(sym, ctx.bars(sym), ctx.daily(sym), cfg["bot"]["btst"])
-        except (BrokerError, ValueError):
-            continue
-        if not setup:
-            continue
-        row = {"underlying": sym, "view": setup["view"], "option_type": setup["option_type"],
-               "spot": round(setup["spot"], 2), "why": why}
-        try:
-            c = ctx.option(sym, setup["option_type"], setup["spot"])
-            row.update(contract=c["symbol"], expiry=c["expiry"], strike=c["strike"], premium=c["ltp"],
-                       lot_size=c["lot_size"], oi=c["oi"], volume=c["volume"])
-            b = cfg["bot"]["btst"]
-            prem = float(c["ltp"] or 0)
-            if prem > 0:
-                row["stop"] = round(prem * (1 - b["premium_stop_pct"] / 100.0), 2)
-                row["target"] = round(prem * (1 + b["target_pct"] / 100.0), 2)
-        except BrokerError as exc:
-            row["contract_error"] = str(exc)[:120]
-        found.append(row)
-    return found[:limit]
-
-
-def crude(broker, cfg, movers_rows):
-    c = cfg["bot"]["crude"]
-    if not c.get("trading_symbol"):
-        return {"configured": False}
-    try:
-        pct = round(float(broker.day_change_pct(c.get("exchange", "MCX"), "COMMODITY", c["trading_symbol"])), 2)
-    except BrokerError as exc:
-        return {"configured": True, "error": str(exc)[:120]}
-    thr = float(c.get("threshold_pct", 1.0))
-    if pct >= thr:
-        hint = "Crude up %.1f%%: weak for %s; better for %s" % (pct, ", ".join(c["consumers"]), ", ".join(c["producers"]))
-    elif pct <= -thr:
-        hint = "Crude down %.1f%%: good for %s; weak for %s" % (abs(pct), ", ".join(c["consumers"]), ", ".join(c["producers"]))
-    else:
-        hint = "Crude flat (%.1f%%): no oil tilt today" % pct
-    linked = {r["symbol"]: r["change_pct"] for r in movers_rows if r["symbol"] in c["consumers"] + c["producers"]}
-    return {"configured": True, "change_pct": pct, "hint": hint, "linked": linked}
+LIVE_FILE = "live.json"
+NEWS_QUERIES = ("NSE stock market India today", "Nifty Bank Nifty outlook", "crude oil price India stocks")
+SOURCE_NOTE = "Public quotes (Yahoo Finance), may lag the exchange by up to a minute"
 
 
 def parse_rss(xml_text, limit=NEWS_MAX):
-    """Headlines from an RSS document: [{title, source, link, published}]."""
+    """Headlines from an RSS document: [{title, source, link, published}], https links only."""
     out = []
     try:
         root = ET.fromstring(xml_text)
@@ -153,6 +57,12 @@ def parse_rss(xml_text, limit=NEWS_MAX):
     return out
 
 
+def _fetch(url):
+    req = Request(url, headers={"User-Agent": "Mozilla/5.0 (research bot)"})
+    with urlopen(req, timeout=NEWS_TIMEOUT) as resp:
+        return resp.read(2_000_000).decode("utf-8", "replace")
+
+
 def news(queries=NEWS_QUERIES, fetch=None):
     fetch = fetch or _fetch
     seen, out = set(), []
@@ -169,60 +79,84 @@ def news(queries=NEWS_QUERIES, fetch=None):
     return out[:NEWS_MAX]
 
 
-def _fetch(url):
-    req = Request(url, headers={"User-Agent": "Mozilla/5.0 (research bot)"})
-    with urlopen(req, timeout=NEWS_TIMEOUT) as resp:
-        return resp.read(2_000_000).decode("utf-8", "replace")
+def live_snapshot(now, fetch=None):
+    quotes = marketfeed.spark(analysis.INDEX_SYMBOLS + analysis.UNIVERSE, fetch=fetch)
+    return {"at": now.strftime("%Y-%m-%d %H:%M:%S"), "source": SOURCE_NOTE, "quotes": quotes,
+            "breadth": analysis.breadth(quotes)}
 
 
-def build(broker, cfg, now, fetch=None):
-    names = universe(cfg)
-    mv = movers(broker, names)
-    report = {"at": now.strftime("%Y-%m-%d %H:%M"), "indices": indices(broker),
-              "gainers": mv[:8], "losers": list(reversed(mv[-8:])) if mv else [],
-              "picks": [], "crude": crude(broker, cfg, mv), "news": news(fetch=fetch)}
-    if now.time() >= dtime(13, 0):
-        report["picks"] = picks(broker, cfg, now, names)
-    return report
+class DailyCache:
+    """Daily bars per symbol, fetched once per trading day."""
+
+    def __init__(self):
+        self.day, self.bars = None, {}
+
+    def get(self, symbol, today, fetch=None):
+        if self.day != today:
+            self.day, self.bars = today, {}
+        if symbol not in self.bars:
+            bars, _ = marketfeed.chart(symbol, "6mo", "1d", fetch=fetch)
+            self.bars[symbol] = [b for b in bars if b.start.date() < today]
+        return self.bars[symbol]
 
 
-def connect(cfg):
-    """A Groww broker from the server's keys, or None when there are none."""
-    load_dotenv()
-    creds = Credentials()
-    if not creds.present:
-        return None
-    from .groww_broker import GrowwBroker, connect_client
-    return GrowwBroker(connect_client(creds), cfg["bot"]["max_orders_per_sec"])
+def deep_scan(now, live, cache, fetch=None, errors=None):
+    rows = []
+    quotes = live.get("quotes", {})
+    for sym in analysis.UNIVERSE:
+        q = quotes.get(sym) or {}
+        try:
+            daily = cache.get(sym, now.date(), fetch)
+            today, _ = marketfeed.chart(sym, "1d", "5m", fetch=fetch)
+            today = [b for b in today if b.start.date() == now.date()]
+        except Exception as exc:  # one bad symbol must not stop the scan
+            if errors is not None and len(errors) < 5:
+                errors.append("%s: %s" % (sym, str(exc)[:80]))
+            continue
+        row = analysis.analyze(sym, daily, today, q.get("last"), q.get("prev_close"))
+        if row:
+            rows.append(row)
+    return rows
 
 
-def run_once(broker, cfg=None, now=None):
-    cfg = cfg or load_config()
-    now = now or now_ist()
-    report = build(broker, cfg, now)
-    store.write_json(RESEARCH_FILE, report)
-    return report
+def build_report(now, live, rows, headlines, errors=None):
+    rows = sorted(rows, key=lambda r: r["score"], reverse=True)
+    by_change = sorted(rows, key=lambda r: r["change_pct"], reverse=True)
+    picks = analysis.overnight_picks(rows, now.date()) if now.time() >= dtime(13, 0) else []
+    return {"at": now.strftime("%Y-%m-%d %H:%M"), "source": SOURCE_NOTE, "rows": rows,
+            "gainers": by_change[:6], "losers": list(reversed(by_change[-6:])) if by_change else [],
+            "sectors": analysis.sectors(rows), "breadth": live.get("breadth"), "picks": picks,
+            "news": headlines, "errors": errors or []}
+
+
+def market_hours(now):
+    return now.weekday() < 5 and dtime(9, 0) <= now.time() <= dtime(15, 40)
 
 
 def main():
     log = get_logger()
-    broker = None
+    cache = DailyCache()
+    last_deep = last_news = 0.0
+    headlines = []
     while True:
-        now = now_ist()
+        now, t = now_ist(), time.time()
         try:
-            cfg = load_config()
-            if broker is None:  # log in once and reuse the session; log in again only after a failure
-                broker = connect(cfg)
-            if broker is None:
-                store.write_json(RESEARCH_FILE, {"at": now.strftime("%Y-%m-%d %H:%M"),
-                                                 "error": "No Groww login on the server yet"})
-            else:
-                run_once(broker, cfg, now)
-        except Exception as exc:  # keep the loop alive; the dashboard shows the last good report
+            live = live_snapshot(now)
+            store.write_json(LIVE_FILE, live)
+            if t - last_news >= NEWS_SEC:
+                headlines = news() or headlines
+                last_news = t
+            if t - last_deep >= DEEP_SEC:
+                errors = []
+                rows = deep_scan(now, live, cache, errors=errors)
+                store.write_json(RESEARCH_FILE, build_report(now, live, rows, headlines, errors))
+                last_deep = t
+                print("research: %d quotes, %d stocks analysed, %d headlines%s" % (
+                    len(live["quotes"]), len(rows), len(headlines), "; errors: " + " | ".join(errors) if errors else ""),
+                    flush=True)
+        except Exception as exc:  # keep the loop alive; the dashboard shows the last good files
             log.warning("research failed: %s", exc)
-            broker = None
-        market = now.weekday() < 5 and dtime(9, 10) <= now.time() <= dtime(15, 35)
-        time.sleep(REFRESH_SEC if market else IDLE_SEC)
+        time.sleep(LIVE_SEC if market_hours(now) else IDLE_SEC)
 
 
 if __name__ == "__main__":

@@ -134,19 +134,23 @@ class TradeGateTests(unittest.TestCase):
 
     def test_research_panel_escapes_and_drops_unsafe_links(self):
         from nse_trader.bot import dashboard_view as view
-        report = {"at": "2026-12-22 15:00", "indices": [{"symbol": "NIFTY", "ltp": 25400, "change_pct": -0.7}],
-                  "gainers": [{"symbol": "<b>X</b>", "ltp": 1, "change_pct": 2}], "losers": [],
-                  "picks": [{"underlying": "INDIGO", "option_type": "PE", "contract": "INDIGO26DEC5400PE",
-                             "premium": 44.5, "stop": 26.7, "target": 64.6, "lot_size": 150, "why": "w"}],
-                  "crude": {"configured": False},
+        row = {"symbol": "<b>X</b>", "sector": "Pharma", "last": 100, "change_pct": 2.0, "rsi": 60, "score": 55,
+               "verdict": "Strong bullish", "side": "CALL", "room_pct": 3.2, "range_pos": 90, "why": "w",
+               "contract_hint": "X 29 Dec ATM CE"}
+        report = {"at": "2026-12-22 15:00", "rows": [row], "gainers": [row], "losers": [], "picks": [row],
+                  "sectors": [{"sector": "Pharma", "change_pct": 1.2, "leader": "X"}],
                   "news": [{"title": "ok", "link": "https://example.com/a", "source": "s"},
                            {"title": "bad", "link": "javascript:alert(1)", "source": "s"}]}
-        out = view.research_html(report, "t", True)
+        live = {"at": "15:00:01", "source": "test", "breadth": {"mood": 70, "label": "Bullish", "advancers": 7, "decliners": 3},
+                "quotes": {"NIFTY": {"last": 25400, "change_pct": -0.7, "closes": [1, 2, 3], "prev_close": 2},
+                           "<i>Y</i>": {"last": 10, "change_pct": 1.0, "closes": [1, 2]}}}
+        out = view.research_html(report, live, "t", True)
         self.assertIn("&lt;b&gt;X&lt;/b&gt;", out)
+        self.assertNotIn("<i>Y</i>", out)
         self.assertNotIn("javascript:", out)
         self.assertIn("https://example.com/a", out)
-        self.assertIn("INDIGO26DEC5400PE", out)
-        self.assertIn("Fill order", out)
+        self.assertIn("X 29 Dec ATM CE", out)
+        self.assertIn("Strong bullish", out)
 
 
 if __name__ == "__main__":

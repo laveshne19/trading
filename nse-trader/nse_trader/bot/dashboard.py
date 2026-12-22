@@ -26,14 +26,13 @@ from ..clock import now_ist, today_str
 from . import dashboard_view as view
 from . import manual
 from .creds import redact
-from .research import RESEARCH_FILE
+from .research import LIVE_FILE, RESEARCH_FILE
 from .state import BotState, kill_status, set_kill
 
 DEFAULT_PORT = 8095
 EVENTS_SHOWN = 40
 LOG_LINES_SHOWN = 25
 LAST_RUN_LOG = "last_run.log"
-REFRESH_SECONDS = 30
 MIN_PASSWORD_LENGTH = 12
 
 
@@ -70,6 +69,7 @@ def snapshot(now=None):
         "events": [e for e in state.events() if str(e.get("at", "")).startswith(day)][-EVENTS_SHOWN:][::-1],
         "log_tail": [redact(line) for line in log_tail],
         "research": store.read_json(RESEARCH_FILE, None),
+        "live": store.read_json(LIVE_FILE, None),
     }
 
 
@@ -122,48 +122,19 @@ def _event_rows(events):
 PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-%(refresh_tag)s
-<title>nse-trader bot</title>
-<style>
-:root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#6b7280;
-        --line:#e5e7eb; --good:#0f7b4f; --bad:#b42318; }
-@media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#171a21; --ink:#e7e9ee;
-        --muted:#9aa3b2; --line:#272c36; --good:#3ccf8e; --bad:#ff6b5e; } }
-* { box-sizing: border-box; }
-body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-       background:var(--bg); color:var(--ink); }
-main { max-width: 980px; margin: 0 auto; padding: 16px; }
-h1 { font-size: 20px; margin: 4px 0 2px; } h2 { font-size: 15px; margin: 0 0 8px; }
-.sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
-.grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.card { background: var(--card); border:1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
-.grid .card { margin: 0; }
-.label { color: var(--muted); font-size: 12px; }
-.value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.good { color: var(--good); } .bad { color: var(--bad); }
-.tag { display:inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border:1px solid currentColor; }
-.tag.ok { color: var(--good); } .tag.bad { color: var(--bad); }
-table { width:100%%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-th, td { text-align:left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { color: var(--muted); font-weight: 500; } .empty { color: var(--muted); }
-.scroll { overflow-x: auto; }
-form.ctl { display:inline-block; margin: 8px 8px 0 0; }
-button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
-         background: var(--card); color: var(--ink); cursor: pointer; }
-button.stop { border-color: var(--bad); color: var(--bad); }
-pre { margin:0; white-space: pre-wrap; font-size: 12px; color: var(--muted); }
-.msg { padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--card); }
-%(extra_css)s
-</style></head><body><main>
-<h1>nse-trader bot <span class="tag %(mode_class)s">%(mode)s</span></h1>
-<div class="sub">%(as_of)s &middot; refreshes every %(refresh)ds &middot; %(access)s</div>
-%(msg)s<div class="card">%(status)s%(controls)s</div>
+<meta name="theme-color" content="#070b16">
+<title>NSE Trader Pro</title>
+<style>%(css)s</style></head><body><main>
+<header class="top"><div class="brand">NSE Trader <span>Pro</span></div>
+<span class="tag %(mode_class)s">%(mode)s</span>%(status)s<span class="sub">%(access)s</span><span id="clock"></span></header>
+%(ticker)s%(msg)s
 <div class="grid">
   <div class="card"><div class="label">Today's booked P&amp;L</div><div class="value %(pnl_class)s">%(pnl)s</div></div>
   <div class="card"><div class="label">Entries today</div><div class="value">%(entries)s / %(max_trades)s</div></div>
   <div class="card"><div class="label">Max loss per trade</div><div class="value">%(per_trade)s</div></div>
   <div class="card"><div class="label">Daily loss limit</div><div class="value">%(per_day)s</div></div>
 </div>
+<div class="card"><h2>Bot controls</h2>%(controls)s</div>
 <div class="card"><h2>Open positions</h2><div class="scroll"><table>
 <tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Strategy</th><th>Hold</th><th></th></tr>
 %(open_rows)s</table></div></div>
@@ -175,7 +146,8 @@ pre { margin:0; white-space: pre-wrap; font-size: 12px; color: var(--muted); }
 <div class="card"><h2>Today's events</h2><div class="scroll"><table>
 <tr><th>Time</th><th>Event</th><th>Details</th></tr>%(event_rows)s</table></div></div>
 <div class="card"><h2>Bot log (last lines)</h2><pre>%(log)s</pre></div>
-</main></body></html>"""
+<p class="muted small center">As of %(as_of)s</p>
+</main>%(js)s</body></html>"""
 
 
 CONTROL_ACTIONS = {"stop": "stop", "flatten": "flatten", "resume": None}
@@ -199,7 +171,7 @@ def _controls(snap, token):
         button("flatten", "Stop and close bot trades", "stop") + "</div>"
 
 
-def render(snap, token="", trades_on=False, prefill=None, msg=""):
+def render(snap, token="", trades_on=False, prefill=None, msg="", why_off=""):
     pnl = float(snap["realised_pnl_inr"] or 0)
     limits = snap["limits"]
     bits = []
@@ -208,18 +180,16 @@ def render(snap, token="", trades_on=False, prefill=None, msg=""):
     if snap["halted"]:
         bits.append('<span class="tag bad">Halted: %s</span>' % html.escape(str(snap["halted"])))
     if not bits:
-        bits.append('<span class="tag ok">Running normally</span>')
+        bits.append('<span class="tag ok">Running</span>')
     return PAGE % {
-        "refresh": REFRESH_SECONDS,
-        # no auto-refresh while a buy form is being filled in, so typed values are not lost
-        "refresh_tag": "" if prefill else '<meta http-equiv="refresh" content="%d">' % REFRESH_SECONDS,
-        "extra_css": view.EXTRA_CSS,
-        "access": "trading buttons on (secure)" if trades_on else "view and stop only",
+        "css": view.CSS, "js": view.LIVE_JS, "ticker": view.ticker(snap.get("live")),
+        "access": "Trading buttons on (secure)" if trades_on else "View and stop only",
         "msg": '<div class="msg">%s</div>' % html.escape(msg) if msg else "",
-        "buy_form": view.buy_form(token, trades_on, prefill),
-        "research": view.research_html(snap.get("research"), token, trades_on), "mode": snap["mode"].upper(),
-        "mode_class": "bad" if snap["mode"] == "live" else "ok", "as_of": html.escape(snap["as_of"]),
-        "status": " ".join(bits), "controls": _controls(snap, token), "pnl": _money(pnl), "pnl_class": "good" if pnl >= 0 else "bad",
+        "buy_form": view.buy_form(token, trades_on, prefill, why_off),
+        "research": view.research_html(snap.get("research"), snap.get("live"), token, trades_on),
+        "mode": snap["mode"].upper(), "mode_class": "bad" if snap["mode"] == "live" else "ok",
+        "as_of": html.escape(snap["as_of"]), "status": " ".join(bits), "controls": _controls(snap, token),
+        "pnl": _money(pnl), "pnl_class": "good" if pnl >= 0 else "bad",
         "entries": snap["entries_today"], "max_trades": limits.get("max_trades_per_day"),
         "per_trade": _money(limits.get("max_loss_per_trade_inr")),
         "per_day": _money(limits.get("max_daily_loss_inr")),
@@ -254,6 +224,13 @@ def trades_allowed(client_ip, forwarded_proto):
     except ValueError:
         return False
     return private and (forwarded_proto or "").lower() == "https"
+
+
+def why_trades_off(client_ip, forwarded_proto):
+    """A short reason shown on the page when trade buttons are off."""
+    if (forwarded_proto or "").lower() != "https":
+        return "the page was opened over plain http"
+    return "the request did not come through the server's secure gateway"
 
 
 TRADE_MESSAGES = {"buy": "Buy sent to the bot. It checks your limits and places the order within about 20 seconds.",
@@ -298,14 +275,18 @@ def make_handler(password):
             except Exception as exc:  # show the problem, never crash the server
                 return self._send(500, "Dashboard error: %s" % redact(str(exc)), "text/plain; charset=utf-8")
             url = urlparse(self.path)
+            if url.path.startswith("/api/live"):
+                return self._send(200, json.dumps(snap.get("live") or {}, default=str), "application/json")
             if url.path.startswith("/api/status"):
                 return self._send(200, json.dumps(snap, default=str), "application/json")
             if url.path in ("/", "/index.html"):
                 q = {k: v[0] for k, v in parse_qs(url.query).items()}
                 prefill = {k: q[k] for k in ("symbol", "qty", "stop", "target", "hold") if q.get(k)} or None
                 trades_on = self._trades_on()
+                why_off = "" if trades_on else why_trades_off(self.client_address[0],
+                                                              self.headers.get("X-Forwarded-Proto"))
                 page = render(snap, control_token(password), trades_on, prefill if trades_on else None,
-                              q.get("msg", "")[:300])
+                              q.get("msg", "")[:300], why_off)
                 return self._send(200, page, "text/html; charset=utf-8")
             return self._send(404, "Not found", "text/plain; charset=utf-8")
 
