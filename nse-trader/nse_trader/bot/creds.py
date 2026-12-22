@@ -102,9 +102,35 @@ class RedactingFilter(logging.Filter):
         return True
 
 
+B32_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+
+
+def normalize_totp_secret(raw):
+    """Base32 secret from what a person pastes: the code under a QR image (any case,
+    spaces or dashes) or the whole otpauth:// link the QR encodes. Raises ValueError
+    with a hint that never contains the value itself."""
+    text = (raw or "").strip()
+    if text.lower().startswith("otpauth://"):
+        from urllib.parse import parse_qs, urlparse
+        text = (parse_qs(urlparse(text).query).get("secret") or [""])[0]
+    text = "".join(ch for ch in text if ch not in " -\t\n").upper().rstrip("=")
+    bad = set(text) - B32_CHARS
+    if not text or bad:
+        kinds = []
+        if any(ch in "0189" for ch in bad):
+            kinds.append("digits 0, 1, 8 or 9")
+        if any(not ch.isalnum() for ch in bad):
+            kinds.append("symbols")
+        hint = "this looks like the long TOTP token, not the secret" if len(text) > 100 else \
+            "use the short code shown under the QR image"
+        raise ValueError("TOTP secret is not valid (%d chars%s): %s"
+                         % (len(text), ", has " + " and ".join(kinds) if kinds else "", hint))
+    return text + "=" * (-len(text) % 8)
+
+
 def totp(secret_b32, at=None, digits=6, step=30):
     """RFC 6238 time-based one-time password (what an authenticator app shows)."""
-    key = base64.b32decode(secret_b32.replace(" ", "").upper() + "=" * (-len(secret_b32.replace(" ", "")) % 8))
+    key = base64.b32decode(normalize_totp_secret(secret_b32))
     counter = int((time.time() if at is None else at) // step)
     digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     offset = digest[-1] & 0x0F
