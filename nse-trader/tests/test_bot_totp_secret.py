@@ -19,6 +19,9 @@ class TotpSecretTests(unittest.TestCase):
         self.assertIn("long TOTP token", msg)
         self.assertNotIn("eyJ", msg)
 
+    def test_strips_bracketed_paste_codes(self):
+        self.assertEqual(normalize_totp_secret("\x1b[200~JBSWY3DPEHPK3PXP\x1b[201~"), "JBSWY3DPEHPK3PXP")
+
     def test_known_rfc_vector(self):
         # RFC 6238 SHA1 secret "12345678901234567890" in base32, t=59 -> 94287082 (8 digits)
         secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"

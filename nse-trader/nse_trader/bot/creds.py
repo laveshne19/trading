@@ -55,7 +55,7 @@ class Credentials:
 
     def __init__(self, env=None):
         env = os.environ if env is None else env
-        self._values = {k: (env.get(k) or "").strip() for k in ENV_NAMES}
+        self._values = {k: strip_paste_markers(env.get(k) or "").strip() for k in ENV_NAMES}
         for value in self._values.values():
             register_secret(value)
 
@@ -102,6 +102,16 @@ class RedactingFilter(logging.Filter):
         return True
 
 
+PASTE_MARKERS = ("\x1b[200~", "\x1b[201~", "^[[200~", "^[[201~", "[200~", "[201~")
+
+
+def strip_paste_markers(text):
+    """Browser terminals can wrap a paste in bracketed-paste codes; drop them."""
+    for marker in PASTE_MARKERS:
+        text = text.replace(marker, "")
+    return text.replace("\x1b", "")
+
+
 B32_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
 
 
@@ -109,7 +119,7 @@ def normalize_totp_secret(raw):
     """Base32 secret from what a person pastes: the code under a QR image (any case,
     spaces or dashes) or the whole otpauth:// link the QR encodes. Raises ValueError
     with a hint that never contains the value itself."""
-    text = (raw or "").strip()
+    text = strip_paste_markers(raw or "").strip()
     if text.lower().startswith("otpauth://"):
         from urllib.parse import parse_qs, urlparse
         text = (parse_qs(urlparse(text).query).get("secret") or [""])[0]
