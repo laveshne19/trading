@@ -57,12 +57,17 @@ def rows_to_bars(payload):
     except ValueError:
         rows = []
     dict_rows = []
+    prev_close = None
     for r in rows or []:
-        if isinstance(r, dict):
-            dict_rows.append(r)
-        else:
-            dict_rows.append({"timestamp": _ts(r[0]), "open": r[1], "high": r[2], "low": r[3],
-                              "close": r[4], "volume": r[5] if len(r) > 5 else 0})
+        row = dict(r) if isinstance(r, dict) else {
+            "timestamp": _ts(r[0]), "open": r[1], "high": r[2], "low": r[3], "close": r[4],
+            "volume": r[5] if len(r) > 5 else 0}
+        if row.get("close") is None or row.get("high") is None or row.get("low") is None:
+            continue  # an incomplete candle carries no usable price
+        if row.get("open") is None:  # Groww sometimes omits the open on daily stock candles
+            row["open"] = prev_close if prev_close is not None else row["close"]
+        prev_close = row["close"]
+        dict_rows.append(row)
     return parse_bars(dict_rows)
 
 

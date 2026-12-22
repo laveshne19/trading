@@ -47,7 +47,6 @@ have_creds() {
 # Dashboard (needs DASHBOARD_PASSWORD); restarts itself if it stops. Trade buttons only over HTTPS.
 ( while true; do python -m nse_trader.bot.dashboard; sleep 10; done ) &
 
-have_creds && python -m nse_trader.bot.probe 2>&1 | head -c 8000 || true
 
 # Backtests for the dashboard, once a day, when Groww market data works (needs the Trading API subscription).
 run_backtests() {

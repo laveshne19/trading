@@ -313,6 +313,14 @@ class GrowwAdapterTests(unittest.TestCase):
         bars = rows_to_bars({"candles": [[1766288700, 1, 2, 0.5, 1.5, 10]]})
         self.assertEqual(bars[0].start.strftime("%H:%M"), "09:15")
 
+    def test_rows_to_bars_fills_missing_open_and_skips_empty_rows(self):
+        bars = rows_to_bars({"candles": [["2026-12-14T00:00:00", None, 1294.1, 1277.0, 1283.7, 8438357, None],
+                                         ["2026-12-15T00:00:00", None, 1289.5, 1270.6, 1271.0, 15797658, None],
+                                         ["2026-12-16T00:00:00", None, None, None, None, None, None]]})
+        self.assertEqual(len(bars), 2)
+        self.assertEqual(bars[0].open, 1283.7)  # first row: falls back to its own close
+        self.assertEqual(bars[1].open, 1283.7)  # later rows: the previous close
+
     def test_connect_without_credentials_or_sdk(self):
         with self.assertRaises(BrokerError):
             connect_client(Credentials({}))
