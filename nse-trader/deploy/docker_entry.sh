@@ -20,6 +20,15 @@ join_parts() {  # var name
   [ -n "$joined" ] && export "$name=$joined"
   return 0
 }
+# Keys can also live in /data/groww.env (KEY=VALUE lines, written once from the
+# VPS terminal). Read as plain text, never executed. Values already set win.
+if [ -f /data/groww.env ]; then
+  while IFS='=' read -r k v; do
+    case "$k" in GROWW_API_KEY|GROWW_TOTP_SECRET|GROWW_ACCESS_TOKEN|GROWW_API_SECRET) ;; *) continue ;; esac
+    v="$(printf '%s' "$v" | tr -d '[:space:]')"
+    [ -n "$v" ] && [ -z "${!k:-}" ] && export "$k=$v"
+  done < /data/groww.env
+fi
 join_parts GROWW_API_KEY
 join_parts GROWW_ACCESS_TOKEN
 join_parts GROWW_TOTP_SECRET
