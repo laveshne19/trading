@@ -129,8 +129,9 @@ def normalize_totp_secret(raw):
         kinds = []
         if any(ch in "0189" for ch in bad):
             kinds.append("digits 0, 1, 8 or 9")
-        if any(not ch.isalnum() for ch in bad):
-            kinds.append("symbols")
+        symbols = sorted(ch for ch in bad if not ch.isalnum())
+        if symbols:  # punctuation only, never letters or digits of the secret
+            kinds.append("symbols %s" % " ".join(repr(ch) for ch in symbols))
         hint = "this looks like the long TOTP token, not the secret" if len(text) > 100 else \
             "use the short code shown under the QR image"
         raise ValueError("TOTP secret is not valid (%d chars%s): %s"
