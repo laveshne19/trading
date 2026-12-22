@@ -8,6 +8,22 @@ CODE=/opt/code/nse-trader
 cd "$CODE" || exit 1
 [ -e data ] || ln -s /data data
 
+# Hostinger caps each environment value at 256 characters and Groww keys are
+# longer, so a key can be split into NAME_1, NAME_2, ... and is joined here.
+join_parts() {  # var name
+  local name=$1 joined="" i part
+  [ -n "${!name:-}" ] && return 0
+  for i in 1 2 3 4 5 6; do
+    part="${name}_$i"
+    joined+="$(printf '%s' "${!part:-}" | tr -d '[:space:]')"
+  done
+  [ -n "$joined" ] && export "$name=$joined"
+  return 0
+}
+join_parts GROWW_API_KEY
+join_parts GROWW_ACCESS_TOKEN
+join_parts GROWW_TOTP_SECRET
+
 push() {  # title, body
   [ -n "${NTFY_TOPIC:-}" ] || return 0
   curl -fsS -m 10 -H "Title: $1" -d "$2" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true

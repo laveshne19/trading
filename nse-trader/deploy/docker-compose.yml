@@ -1,6 +1,7 @@
 # nse-trader bot for Hostinger Docker manager (or any Docker host).
 # Paper mode only. Put GROWW_API_KEY, GROWW_TOTP_SECRET and NTFY_TOPIC in the
 # project's environment (Docker manager > nse-bot > Environment), never here.
+# A value over 256 characters goes in parts: GROWW_API_KEY_1, GROWW_API_KEY_2, ...
 services:
   nse-bot:
     image: python:3.12
@@ -12,6 +13,14 @@ services:
       GROWW_TOTP_SECRET: ${GROWW_TOTP_SECRET:-}
       GROWW_ACCESS_TOKEN: ${GROWW_ACCESS_TOKEN:-}
       NTFY_TOPIC: ${NTFY_TOPIC:-}
+      GROWW_API_KEY_1: ${GROWW_API_KEY_1:-}
+      GROWW_API_KEY_2: ${GROWW_API_KEY_2:-}
+      GROWW_API_KEY_3: ${GROWW_API_KEY_3:-}
+      GROWW_API_KEY_4: ${GROWW_API_KEY_4:-}
+      GROWW_ACCESS_TOKEN_1: ${GROWW_ACCESS_TOKEN_1:-}
+      GROWW_ACCESS_TOKEN_2: ${GROWW_ACCESS_TOKEN_2:-}
+      GROWW_ACCESS_TOKEN_3: ${GROWW_ACCESS_TOKEN_3:-}
+      GROWW_ACCESS_TOKEN_4: ${GROWW_ACCESS_TOKEN_4:-}
     volumes:
       - ./data:/data
     command:
