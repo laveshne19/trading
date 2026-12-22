@@ -8,6 +8,7 @@
   risk                                 PASS / BLOCK the order (-> data/risk.json)
   ticket  show|approve|fill|exit|cancel|log
   monitor --ltp SYMBOL=PRICE ...       stop / target / square-off on open trades
+  bot     run|status|flatten|kill|backtest   automated trading, paper unless --live
 
 Times are IST. --now "YYYY-MM-DD HH:MM" pins the clock for replays and tests.
 """
@@ -424,6 +425,9 @@ def build_parser():
     m = common(sub.add_parser("monitor"))
     m.add_argument("--ltp", action="append", help="SYMBOL=PRICE, repeatable")
     m.set_defaults(fn=cmd_monitor)
+
+    from .bot.cli import add_parser as add_bot_parser
+    add_bot_parser(sub, common)
     return p
 
 
@@ -433,6 +437,11 @@ def main(argv=None):
         args.fn(args)
     except (ValueError, KeyError, TypeError) as exc:
         raise SystemExit("error: %s" % exc)
+    except Exception as exc:
+        from .bot.broker import BrokerError
+        if isinstance(exc, BrokerError):
+            raise SystemExit("broker error: %s" % exc)
+        raise
 
 
 if __name__ == "__main__":

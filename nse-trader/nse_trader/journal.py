@@ -22,14 +22,15 @@ def fingerprint(order):
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def load():
-    return store.read_json(JOURNAL_FILE, [])
+def load(name=JOURNAL_FILE):
+    return store.read_json(name, [])
 
 
-def append(event):
-    events = load()
+def append(event, name=JOURNAL_FILE):
+    """Add one event. `name` lets the paper-trading bot keep its own journal."""
+    events = load(name)
     events.append(event)
-    store.write_json(JOURNAL_FILE, events)
+    store.write_json(name, events)
     return event
 
 

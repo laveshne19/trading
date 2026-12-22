@@ -33,19 +33,74 @@ DEFAULTS = {
     "tick_size": 0.05,
     "max_signal_age_min": 15,
     "blocked": [],
+    # the automated bot (python3 nse.py bot ...). Paper trading unless live_enabled
+    # is true AND --live is passed AND Groww credentials are in .env.
+    "bot": {
+        "live_enabled": False,
+        "max_loss_per_trade_inr": 3000,
+        "max_daily_loss_inr": 5000,
+        "max_trades_per_day": 5,
+        "capital_inr": 150000,
+        "strategies": ["orb", "btst"],
+        "orb_watchlist": ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "SBIN", "TCS",
+                          "INDIGO", "BPCL", "ONGC", "ASIANPAINT"],
+        "btst_watchlist": ["NIFTY", "BANKNIFTY", "RELIANCE", "HDFCBANK", "ICICIBANK", "SBIN",
+                           "INFY", "INDIGO", "BPCL", "HINDPETRO", "IOC", "ONGC", "ASIANPAINT"],
+        "intraday_entry_from": "09:30",
+        "intraday_entry_to": "14:30",
+        "square_off": "15:10",
+        "min_reward_risk": 1.5,
+        "poll_seconds": 20,
+        "max_orders_per_sec": 2,
+        "fill_timeout_sec": 20,
+        "option_entry_buffer_pct": 1.0,
+        "option_stop_limit_buffer_pct": 5.0,
+        "option_stop_grace_sec": 30,
+        "trail": {"breakeven_at_r": 1.0, "trail_by_r": 1.0},
+        "holidays": [],
+        "btst": {
+            "scan_from": "15:00",
+            "entry_from": "15:15",
+            "entry_to": "15:25",
+            "exit_from": "09:15",
+            "exit_by": "09:45",
+            "range_pct": 20,
+            "ema_days": 20,
+            "premium_stop_pct": 30,
+            "target_pct": 45,
+            "overnight_risk_pct": 50,
+            "min_oi": 50000,
+            "min_volume": 5000,
+            "max_premium_inr": 400,
+        },
+        "crude": {
+            "exchange": "MCX",
+            "trading_symbol": "",
+            "groww_symbol": "",
+            "threshold_pct": 1.0,
+            "consumers": ["INDIGO", "ASIANPAINT", "BERGEPAINT", "BPCL", "HINDPETRO", "IOC", "PIDILITIND"],
+            "producers": ["ONGC", "OIL"],
+        },
+        "paper": {"slippage_pct": 0.1},
+    },
 }
 
 CONFIG_FILE = "config.json"
 
 
-def merged(user):
-    cfg = copy.deepcopy(DEFAULTS)
-    for key, value in (user or {}).items():
-        if isinstance(value, dict) and isinstance(cfg.get(key), dict):
-            cfg[key].update(value)
+def _deep_merge(base, override):
+    out = copy.deepcopy(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
         else:
-            cfg[key] = value
-    return cfg
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def merged(user):
+    """Defaults with the user's values on top, nested sections merged key by key."""
+    return _deep_merge(DEFAULTS, user)
 
 
 def load():
@@ -70,4 +125,14 @@ def validate(cfg):
         problems.append("min_reward_risk must be above 0")
     if not 0 < cfg.get("max_option_stop_pct", 0) <= 100:
         problems.append("max_option_stop_pct must be between 0 and 100")
+    bot = cfg.get("bot") or {}
+    for key in ("max_loss_per_trade_inr", "max_daily_loss_inr", "capital_inr"):
+        if not isinstance(bot.get(key), (int, float)) or bot[key] <= 0:
+            problems.append("bot.%s must be a positive number" % key)
+    if bot.get("max_daily_loss_inr", 0) < bot.get("max_loss_per_trade_inr", 0):
+        problems.append("bot.max_daily_loss_inr is below bot.max_loss_per_trade_inr")
+    if not isinstance(bot.get("max_trades_per_day"), int) or bot.get("max_trades_per_day", 0) < 1:
+        problems.append("bot.max_trades_per_day must be a whole number, 1 or more")
+    if not 0 < bot.get("max_orders_per_sec", 0) <= 5:
+        problems.append("bot.max_orders_per_sec must be above 0 and at most 5 (exchange limit is 10/sec)")
     return problems
