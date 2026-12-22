@@ -40,6 +40,30 @@ def _mode(cfg):
     return "live" if (cfg.get("bot") or {}).get("live_enabled") else "paper"
 
 
+def _backtest(name):
+    result = store.read_json("backtest_%s.json" % name, None)
+    if result:
+        return result
+    err = store.path_of("backtest_%s.err" % name)
+    if err.exists():
+        tail = err.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:]
+        return {"error": redact(tail[0])[:200] if tail else "no result"}
+    return None
+
+
+def paper_record(days=10):
+    """Closed paper trades grouped by day, newest first: [{day, trades, wins, pnl_inr}]."""
+    by_day = {}
+    for p in BotState("paper").positions.values():
+        if p.get("status") != "closed" or p.get("pnl_inr") is None:
+            continue
+        d = by_day.setdefault(str(p.get("closed_at", ""))[:10], {"trades": 0, "wins": 0, "pnl_inr": 0.0})
+        d["trades"] += 1
+        d["wins"] += 1 if p["pnl_inr"] > 0 else 0
+        d["pnl_inr"] = round(d["pnl_inr"] + float(p["pnl_inr"]), 2)
+    return [dict(v, day=k) for k, v in sorted(by_day.items(), reverse=True)[:days]]
+
+
 def snapshot(now=None):
     """Everything the page shows, as plain data (also served at /api/status)."""
     now = now or now_ist()
@@ -70,6 +94,8 @@ def snapshot(now=None):
         "log_tail": [redact(line) for line in log_tail],
         "research": store.read_json(RESEARCH_FILE, None),
         "live": store.read_json(LIVE_FILE, None),
+        "backtests": {"orb": _backtest("orb"), "btst": _backtest("btst")},
+        "paper_days": paper_record(),
     }
 
 
@@ -135,6 +161,7 @@ PAGE = """<!DOCTYPE html>
   <div class="card"><div class="label">Daily loss limit</div><div class="value">%(per_day)s</div></div>
 </div>
 <div class="card"><h2>Bot controls</h2>%(controls)s</div>
+%(track)s
 <div class="card"><h2>Open positions</h2><div class="scroll"><table>
 <tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Strategy</th><th>Hold</th><th></th></tr>
 %(open_rows)s</table></div></div>
@@ -182,6 +209,7 @@ def render(snap, token="", trades_on=False, prefill=None, msg="", why_off=""):
     if not bits:
         bits.append('<span class="tag ok">Running</span>')
     return PAGE % {
+        "track": view.track_record(snap.get("backtests") or {}, snap.get("paper_days") or []),
         "css": view.CSS, "js": view.LIVE_JS, "ticker": view.ticker(snap.get("live")),
         "access": "Trading buttons on (secure)" if trades_on else "View and stop only",
         "msg": '<div class="msg">%s</div>' % html.escape(msg) if msg else "",

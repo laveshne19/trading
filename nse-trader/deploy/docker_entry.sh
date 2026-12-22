@@ -49,13 +49,31 @@ have_creds() {
 
 have_creds && python -m nse_trader.bot.probe 2>&1 | head -c 8000 || true
 
+# Backtests for the dashboard, once a day, when Groww market data works (needs the Trading API subscription).
+run_backtests() {
+  local day; day=$(date +%F)
+  [ -f "data/backtest_${day}.done" ] && return 0
+  python nse.py bot backtest --strategy orb --days 60 > data/backtest_orb.json.tmp 2> data/backtest_orb.err \
+    && mv data/backtest_orb.json.tmp data/backtest_orb.json
+  python nse.py bot backtest --strategy btst --days 120 > data/backtest_btst.json.tmp 2> data/backtest_btst.err \
+    && mv data/backtest_btst.json.tmp data/backtest_btst.json
+  [ -s data/backtest_orb.json ] && grep -q '"trades"' data/backtest_orb.json && touch "data/backtest_${day}.done"
+  return 0
+}
+have_creds && ( run_backtests ) &
+
 # Market research for the dashboard (movers, overnight picks, crude, news); read-only.
 ( sleep 20; while true; do python -m nse_trader.bot.research; sleep 60; done ) &
 
 push "nse-bot started" "Paper mode. $(have_creds && echo 'Groww keys found.' || echo 'Waiting for Groww keys in the Docker project environment.')"
 ran_on="" warned_on="" tries=0
+bt_tried=""
 while true; do
   day=$(date +%F); dow=$(date +%u); hhmm=$(date +%H%M)
+  # Fresh backtests each weekday morning before the open (one try a day; a restart tries again).
+  if [ "$dow" -le 5 ] && [ "$hhmm" -ge 0800 ] && [ "$hhmm" -lt 0900 ] && [ "$bt_tried" != "$day" ] && have_creds; then
+    bt_tried="$day"; ( run_backtests ) &
+  fi
   if [ "$dow" -le 5 ] && [ "$hhmm" -ge 0905 ] && [ "$hhmm" -lt 1530 ] && [ "$ran_on" != "$day" ]; then
     if ! have_creds; then
       if [ "$warned_on" != "$day" ]; then

@@ -195,6 +195,49 @@ def research_html(report, live, token, trades_on):
     return "".join(parts)
 
 
+# -- track record --------------------------------------------------------------
+def _money(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return "&ndash;"
+    return '<span class="%s">%s&#8377;%s</span>' % ("up" if v >= 0 else "dn", "-" if v < 0 else "+", "{:,.0f}".format(abs(v)))
+
+
+def _bt_card(title, r):
+    if not r:
+        return ('<div class="card"><div class="label">%s</div><p class="muted small">Runs automatically once Groww market '
+                'data is active (Trading API subscription), then every weekday at 8 AM.</p></div>' % esc(title))
+    if r.get("error"):
+        return ('<div class="card"><div class="label">%s</div><p class="muted small">Waiting for Groww market data: %s</p></div>'
+                % (esc(title), esc(r["error"])))
+    return ('<div class="card"><div class="label">%s &middot; %s days</div><div class="big">%s</div>'
+            '<div class="small">%s trades &middot; win rate %s%% &middot; avg win %s &middot; avg loss %s</div>'
+            '<div class="small muted">Worst drawdown %s &middot; charges %s</div></div>' % (
+                esc(title), esc(r.get("days")), _money(r.get("net_pnl_inr")), esc(r.get("trades")),
+                esc(r.get("win_rate_pct")), _money(r.get("avg_win_inr")), _money(r.get("avg_loss_inr")),
+                _money(-abs(float(r.get("max_drawdown_inr") or 0))), _money(-abs(float(r.get("charges_inr") or 0)))))
+
+
+def track_record(backtests, paper_days):
+    total = sum(d["pnl_inr"] for d in paper_days)
+    trades = sum(d["trades"] for d in paper_days)
+    wins = sum(d["wins"] for d in paper_days)
+    rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        esc(d["day"]), d["trades"], "%d%%" % round(100 * d["wins"] / d["trades"]) if d["trades"] else "-",
+        _money(d["pnl_inr"])) for d in paper_days) or '<tr><td colspan="4" class="muted">No paper trades yet</td></tr>'
+    paper = ('<div class="card"><div class="label">Paper trading so far</div><div class="big">%s</div>'
+             '<div class="small">%d trades &middot; win rate %s</div><table class="mini"><tr><th>Day</th><th>Trades</th>'
+             '<th>Wins</th><th>P&amp;L</th></tr>%s</table></div>' % (
+                 _money(total), trades, ("%d%%" % round(100 * wins / trades)) if trades else "-", rows))
+    return ('<h2 class="section">Track record <span class="muted small">go live only if these hold up</span></h2>'
+            '<div class="pulse">%s%s%s</div><p class="muted small">Backtests replay the bot\'s own rules on past Groww '
+            'candles after charges. BTST option results are modelled from the stock\'s move and are a rough guide only. '
+            'Past results do not promise future profit.</p>' % (
+                _bt_card("Backtest: intraday breakout (ORB)", backtests.get("orb")),
+                _bt_card("Backtest: overnight BTST", backtests.get("btst")), paper))
+
+
 # -- trading -----------------------------------------------------------------
 def position_buttons(pos, token, trades_on):
     if not trades_on or pos.get("status") != "open":
@@ -330,6 +373,7 @@ form.buy{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));g
 form.buy label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 form.buy input,form.buy select{font:inherit;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:rgba(5,9,20,.8);color:var(--ink);min-width:0}
 ul.news{margin:0;padding-left:18px}ul.news li{margin:7px 0}ul.news a{color:var(--ink);text-decoration:none}ul.news a:hover{color:var(--acc2)}
+table.mini{margin-top:8px;font-size:12px}table.mini td,table.mini th{padding:4px 6px}
 pre{margin:0;white-space:pre-wrap;font-size:12px;color:var(--muted)}
 .msg{padding:10px 14px;border-radius:12px;margin-bottom:12px;border:1px solid rgba(255,209,102,.5);background:rgba(255,209,102,.08)}
 @media(max-width:560px){.sb{grid-template-columns:96px 1fr 62px}.sb .small{display:none}.value,.big{font-size:20px}}

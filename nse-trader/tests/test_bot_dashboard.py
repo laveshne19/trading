@@ -155,3 +155,18 @@ class TradeGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrackRecordTests(unittest.TestCase):
+    def test_cards_for_waiting_error_and_result(self):
+        from nse_trader.bot import dashboard_view as view
+        out = view.track_record({"orb": None, "btst": {"error": "Access forbidden"}}, [])
+        self.assertIn("Runs automatically", out)
+        self.assertIn("Access forbidden", out)
+        self.assertIn("No paper trades yet", out)
+        out = view.track_record({"orb": {"days": 60, "net_pnl_inr": 4200, "trades": 31, "win_rate_pct": 48.4,
+                                         "avg_win_inr": 900, "avg_loss_inr": -500, "max_drawdown_inr": 3100,
+                                         "charges_inr": 1800}}, [{"day": "2026-12-23", "trades": 2, "wins": 1,
+                                                                  "pnl_inr": -350.0}])
+        self.assertIn("4,200", out)
+        self.assertIn("2026-12-23", out)
