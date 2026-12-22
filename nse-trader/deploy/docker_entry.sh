@@ -47,6 +47,8 @@ have_creds() {
 # Dashboard (needs DASHBOARD_PASSWORD); restarts itself if it stops. Trade buttons only over HTTPS.
 ( while true; do python -m nse_trader.bot.dashboard; sleep 10; done ) &
 
+have_creds && python -m nse_trader.bot.probe 2>&1 | head -c 8000 || true
+
 # Market research for the dashboard (movers, overnight picks, crude, news); read-only.
 ( sleep 20; while true; do python -m nse_trader.bot.research; sleep 60; done ) &
 
