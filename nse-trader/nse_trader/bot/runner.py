@@ -14,12 +14,13 @@ from datetime import datetime
 
 from .. import store
 from ..clock import MARKET_CLOSE, MARKET_OPEN, now_ist, parse_hhmm, today_str
+from . import manual
 from . import strategies as strategy_registry
 from .broker import BrokerError
 from .context import MarketContext
 from .creds import get_logger
 from .orders import OrderManager
-from .riskgate import RiskGate
+from .riskgate import RiskGate, tightens
 from .state import BotState, kill_status
 from .strategies.crude import allows as crude_allows
 
@@ -112,6 +113,7 @@ class Bot:
             return dict(out, idle="kill switch: flattened")
 
         open_pnl, open_risk = self.manage_positions(now, out)
+        open_risk = self.process_manual(now, out, open_pnl, open_risk)
         day = today_str(now)
         _, day_pnl = self.gate.day_loss(self.state, day, open_pnl)
         if day_pnl <= -self.bot["max_daily_loss_inr"]:
@@ -212,6 +214,74 @@ class Bot:
                                            "stop": pos["stop"], "target": pos["target"], "reason": sig.reason})
                     if pos["status"] == "open":
                         open_risk += decision.risk_inr
+
+    # -- dashboard requests -------------------------------------------------
+    def process_manual(self, now, out, open_pnl, open_risk):
+        """Carry out queued dashboard requests. Exits always run; buys pass the risk gate."""
+        stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+        for req in manual.take_pending(self.mode, now.timestamp()):
+            action, rid = req.get("action"), req.get("id")
+            if req.get("stale"):
+                self.state.log(stamp, "manual_dropped", request=rid, action=action, why="older than 2 minutes")
+                continue
+            try:
+                req = dict(manual.validate(req), id=rid)
+            except ValueError as exc:
+                self.state.log(stamp, "manual_rejected", request=rid, action=action, why=str(exc))
+                continue
+            if action == "buy":
+                open_risk = self._manual_buy(req, now, out, open_pnl, open_risk)
+                continue
+            pos = self.state.positions.get(req["tag"])
+            if not pos or pos.get("status") != "open":
+                self.state.log(stamp, "manual_rejected", request=rid, action=action, why="no open bot position with that id")
+                continue
+            if action == "exit":
+                pos = self.om.exit(pos, "manual exit from the dashboard", now)
+                if pos["status"] == "closed":
+                    out["exited"].append({"symbol": pos["symbol"], "reason": pos["exit_reason"], "pnl_inr": pos["pnl_inr"]})
+            elif action == "stop_to_cost":
+                if not tightens(pos["side"], pos["stop"], pos["entry_price"]):
+                    self.state.log(stamp, "manual_rejected", request=rid, action=action,
+                                   why="stop is already at or past cost")
+                elif self.om.set_stop(pos, round(pos["entry_price"], 2), now):
+                    self.state.log(stamp, "manual_stop_to_cost", id=pos["tag"], stop=pos["stop"])
+        return open_risk
+
+    def _manual_buy(self, req, now, out, open_pnl, open_risk):
+        stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+        probe = manual.to_signal(req, 0, 1)
+        try:
+            entry = self.broker.ltp([(probe.exchange, probe.segment, probe.symbol)]).get(probe.symbol)
+        except BrokerError as exc:
+            entry = None
+            self.state.log(stamp, "manual_rejected", request=req["id"], symbol=req["symbol"], why="no price: %s" % exc)
+        if not entry:
+            return open_risk
+        lot = manual.lot_size_for(self.broker, req["symbol"]) or req["qty"]
+        if req["qty"] % lot:
+            self.state.log(stamp, "manual_rejected", request=req["id"], symbol=req["symbol"],
+                           why="qty %d is not a whole number of lots (lot %d)" % (req["qty"], lot))
+            return open_risk
+        sig = manual.to_signal(req, entry, lot)
+        try:
+            margin = self.broker.available_margin()
+        except BrokerError:
+            margin = None
+        decision = self.gate.check(sig, now, self.state, open_pnl, open_risk, margin)
+        qty = min(decision.qty, req["qty"])
+        if not decision.ok or qty <= 0:
+            why = "; ".join(decision.reasons) or "no size fits the limits"
+            self.state.log(stamp, "manual_rejected", request=req["id"], symbol=req["symbol"], why=why)
+            out["skipped"].append({"symbol": req["symbol"], "why": why})
+            return open_risk
+        pos = self.om.enter(sig, qty, now)
+        if pos and pos["status"] in ("open", "closed"):
+            out["entered"].append({"symbol": sig.symbol, "qty": pos["qty"], "entry": pos.get("entry_price"),
+                                   "stop": pos["stop"], "target": pos["target"], "reason": sig.reason})
+            if pos["status"] == "open":
+                open_risk += self.gate.unit_risk(sig) * qty
+        return open_risk
 
     # -- commands -----------------------------------------------------------
     def flatten(self, now=None, reason="flatten command"):

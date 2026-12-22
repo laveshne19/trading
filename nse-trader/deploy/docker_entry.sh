@@ -44,8 +44,11 @@ have_creds() {
   [ -n "${GROWW_API_KEY:-}" ] && { [ -n "${GROWW_TOTP_SECRET:-}" ] || [ -n "${GROWW_API_SECRET:-}" ]; }
 }
 
-# Read-only dashboard (needs DASHBOARD_PASSWORD); restarts itself if it stops.
+# Dashboard (needs DASHBOARD_PASSWORD); restarts itself if it stops. Trade buttons only over HTTPS.
 ( while true; do python -m nse_trader.bot.dashboard; sleep 10; done ) &
+
+# Market research for the dashboard (movers, overnight picks, crude, news); read-only.
+( sleep 20; while true; do python -m nse_trader.bot.research; sleep 60; done ) &
 
 push "nse-bot started" "Paper mode. $(have_creds && echo 'Groww keys found.' || echo 'Waiting for Groww keys in the Docker project environment.')"
 ran_on="" warned_on="" tries=0

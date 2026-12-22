@@ -1,24 +1,32 @@
-"""Read-only web dashboard for the bot: mode, limits, today's P&L, positions, events.
+"""Web dashboard for the bot: status, limits, P&L, positions, research and trade buttons.
 
 Run with `python3 -m nse_trader.bot.dashboard` (the Docker entry script starts it).
-It never places, changes or cancels an order and has no buttons. Every request
-needs the password in DASHBOARD_PASSWORD (HTTP basic auth, any user name); with
-no password set the server refuses to start. Values that look like secrets are
-redacted by the journal before they are written, and again here.
+Every request needs the password in DASHBOARD_PASSWORD (HTTP basic auth, any user
+name); with no password set the server refuses to start.
+
+The page itself never talks to Groww. Stop/Start writes the bot's kill switch;
+trade buttons (buy, exit, stop to cost) queue a request file that the running bot
+picks up, checks against the risk limits and carries out (see manual.py). Trade
+buttons work only over HTTPS through the server's own gateway (trades_allowed),
+so a password sent over plain http can never be used to place an order.
 """
 
 import base64
 import hmac
 import html
+import ipaddress
 import json
 import os
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .. import config as config_mod
 from .. import store
 from ..clock import now_ist, today_str
+from . import dashboard_view as view
+from . import manual
 from .creds import redact
+from .research import RESEARCH_FILE
 from .state import BotState, kill_status, set_kill
 
 DEFAULT_PORT = 8095
@@ -61,6 +69,7 @@ def snapshot(now=None):
         "closed_today": closed_today,
         "events": [e for e in state.events() if str(e.get("at", "")).startswith(day)][-EVENTS_SHOWN:][::-1],
         "log_tail": [redact(line) for line in log_tail],
+        "research": store.read_json(RESEARCH_FILE, None),
     }
 
 
@@ -87,6 +96,18 @@ def _rows(items, cols):
     return "".join(out)
 
 
+def _open_rows(positions, token, trades_on):
+    if not positions:
+        return '<tr><td colspan="9" class="empty">None</td></tr>'
+    out = []
+    for p in positions:
+        cells = [html.escape(str(p.get(c, ""))) for c in ("symbol", "side", "qty", "entry_price", "stop",
+                                                          "target", "strategy", "hold")]
+        cells.append(view.position_buttons(p, token, trades_on))
+        out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
+    return "".join(out)
+
+
 def _event_rows(events):
     rows = []
     for e in events:
@@ -101,7 +122,7 @@ def _event_rows(events):
 PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="%(refresh)d">
+%(refresh_tag)s
 <title>nse-trader bot</title>
 <style>
 :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#6b7280;
@@ -131,10 +152,12 @@ button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid
          background: var(--card); color: var(--ink); cursor: pointer; }
 button.stop { border-color: var(--bad); color: var(--bad); }
 pre { margin:0; white-space: pre-wrap; font-size: 12px; color: var(--muted); }
+.msg { padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--card); }
+%(extra_css)s
 </style></head><body><main>
 <h1>nse-trader bot <span class="tag %(mode_class)s">%(mode)s</span></h1>
-<div class="sub">%(as_of)s &middot; refreshes every %(refresh)ds &middot; read-only</div>
-<div class="card">%(status)s%(controls)s</div>
+<div class="sub">%(as_of)s &middot; refreshes every %(refresh)ds &middot; %(access)s</div>
+%(msg)s<div class="card">%(status)s%(controls)s</div>
 <div class="grid">
   <div class="card"><div class="label">Today's booked P&amp;L</div><div class="value %(pnl_class)s">%(pnl)s</div></div>
   <div class="card"><div class="label">Entries today</div><div class="value">%(entries)s / %(max_trades)s</div></div>
@@ -142,8 +165,10 @@ pre { margin:0; white-space: pre-wrap; font-size: 12px; color: var(--muted); }
   <div class="card"><div class="label">Daily loss limit</div><div class="value">%(per_day)s</div></div>
 </div>
 <div class="card"><h2>Open positions</h2><div class="scroll"><table>
-<tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Strategy</th><th>Hold</th></tr>
+<tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Strategy</th><th>Hold</th><th></th></tr>
 %(open_rows)s</table></div></div>
+%(research)s
+<div id="trade">%(buy_form)s</div>
 <div class="card"><h2>Closed today</h2><div class="scroll"><table>
 <tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>Reason</th></tr>
 %(closed_rows)s</table></div></div>
@@ -174,7 +199,7 @@ def _controls(snap, token):
         button("flatten", "Stop and close bot trades", "stop") + "</div>"
 
 
-def render(snap, token=""):
+def render(snap, token="", trades_on=False, prefill=None, msg=""):
     pnl = float(snap["realised_pnl_inr"] or 0)
     limits = snap["limits"]
     bits = []
@@ -185,14 +210,20 @@ def render(snap, token=""):
     if not bits:
         bits.append('<span class="tag ok">Running normally</span>')
     return PAGE % {
-        "refresh": REFRESH_SECONDS, "mode": snap["mode"].upper(),
+        "refresh": REFRESH_SECONDS,
+        # no auto-refresh while a buy form is being filled in, so typed values are not lost
+        "refresh_tag": "" if prefill else '<meta http-equiv="refresh" content="%d">' % REFRESH_SECONDS,
+        "extra_css": view.EXTRA_CSS,
+        "access": "trading buttons on (secure)" if trades_on else "view and stop only",
+        "msg": '<div class="msg">%s</div>' % html.escape(msg) if msg else "",
+        "buy_form": view.buy_form(token, trades_on, prefill),
+        "research": view.research_html(snap.get("research"), token, trades_on), "mode": snap["mode"].upper(),
         "mode_class": "bad" if snap["mode"] == "live" else "ok", "as_of": html.escape(snap["as_of"]),
         "status": " ".join(bits), "controls": _controls(snap, token), "pnl": _money(pnl), "pnl_class": "good" if pnl >= 0 else "bad",
         "entries": snap["entries_today"], "max_trades": limits.get("max_trades_per_day"),
         "per_trade": _money(limits.get("max_loss_per_trade_inr")),
         "per_day": _money(limits.get("max_daily_loss_inr")),
-        "open_rows": _rows(snap["open_positions"],
-                           ["symbol", "side", "qty", "entry_price", "stop", "target", "strategy", "hold"]),
+        "open_rows": _open_rows(snap["open_positions"], token, trades_on),
         "closed_rows": _rows(snap["closed_today"],
                              ["symbol", "qty", "entry_price", "exit_price", "pnl_inr", "exit_reason"]),
         "event_rows": _event_rows(snap["events"]),
@@ -210,6 +241,24 @@ def authorized(header, password):
         return False
     _, _, given = decoded.partition(":")
     return hmac.compare_digest(given.encode(), password.encode())
+
+
+def trades_allowed(client_ip, forwarded_proto):
+    """Trade buttons only for HTTPS requests that arrive through the server's own gateway.
+
+    The gateway (Caddy) terminates HTTPS and connects from a private Docker address,
+    adding X-Forwarded-Proto: https. A request straight to the public port comes
+    from a public address, so a forged header from the internet does not count."""
+    try:
+        private = ipaddress.ip_address(client_ip).is_private
+    except ValueError:
+        return False
+    return private and (forwarded_proto or "").lower() == "https"
+
+
+TRADE_MESSAGES = {"buy": "Buy sent to the bot. It checks your limits and places the order within about 20 seconds.",
+                  "exit": "Exit sent to the bot. It closes the position within about 20 seconds.",
+                  "stop_to_cost": "Stop-to-cost sent to the bot."}
 
 
 def make_handler(password):
@@ -232,6 +281,15 @@ def make_handler(password):
             self.end_headers()
             self.wfile.write(data)
 
+        def _trades_on(self):
+            return trades_allowed(self.client_address[0], self.headers.get("X-Forwarded-Proto"))
+
+        def _redirect(self, msg=""):
+            self.send_response(303)
+            self.send_header("Location", "/" + ("?" + urlencode({"msg": msg[:300]}) if msg else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
             if not authorized(self.headers.get("Authorization"), password):
                 return self._send(401, "Password required", "text/plain; charset=utf-8")
@@ -239,29 +297,44 @@ def make_handler(password):
                 snap = snapshot()
             except Exception as exc:  # show the problem, never crash the server
                 return self._send(500, "Dashboard error: %s" % redact(str(exc)), "text/plain; charset=utf-8")
-            if self.path.startswith("/api/status"):
+            url = urlparse(self.path)
+            if url.path.startswith("/api/status"):
                 return self._send(200, json.dumps(snap, default=str), "application/json")
-            if self.path in ("/", "/index.html"):
-                return self._send(200, render(snap, control_token(password)), "text/html; charset=utf-8")
+            if url.path in ("/", "/index.html"):
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                prefill = {k: q[k] for k in ("symbol", "qty", "stop", "target", "hold") if q.get(k)} or None
+                trades_on = self._trades_on()
+                page = render(snap, control_token(password), trades_on, prefill if trades_on else None,
+                              q.get("msg", "")[:300])
+                return self._send(200, page, "text/html; charset=utf-8")
             return self._send(404, "Not found", "text/plain; charset=utf-8")
 
         def do_POST(self):
             if not authorized(self.headers.get("Authorization"), password):
                 return self._send(401, "Password required", "text/plain; charset=utf-8")
-            if self.path != "/control":
+            if self.path not in ("/control", "/trade"):
                 return self._send(404, "Not found", "text/plain; charset=utf-8")
-            length = min(int(self.headers.get("Content-Length") or 0), 1024)
-            form = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
-            token = (form.get("token") or [""])[0]
-            action = (form.get("action") or [""])[0]
-            if not hmac.compare_digest(token.encode(), control_token(password).encode()) \
-                    or action not in CONTROL_ACTIONS:
+            try:
+                length = min(int(self.headers.get("Content-Length") or 0), 2048)
+            except ValueError:
+                length = 0
+            form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode("utf-8", "replace")).items()}
+            token, action = form.get("token", ""), form.get("action", "")
+            if not hmac.compare_digest(token.encode(), control_token(password).encode()):
                 return self._send(403, "Refused", "text/plain; charset=utf-8")
-            set_kill(CONTROL_ACTIONS[action])
-            self.send_response(303)
-            self.send_header("Location", "/")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+            if self.path == "/control":
+                if action not in CONTROL_ACTIONS:
+                    return self._send(403, "Refused", "text/plain; charset=utf-8")
+                set_kill(CONTROL_ACTIONS[action])
+                return self._redirect()
+            if not self._trades_on():
+                return self._send(403, "Trading buttons work only on the secure https address",
+                                  "text/plain; charset=utf-8")
+            try:
+                manual.submit(_mode(config_mod.load()), form)
+            except ValueError as exc:
+                return self._redirect("Not sent: %s" % exc)
+            return self._redirect(TRADE_MESSAGES.get(action, "Sent to the bot."))
 
     return Handler
 
@@ -273,7 +346,7 @@ def serve(port=None, password=None):
                          % MIN_PASSWORD_LENGTH)
     port = int(port or os.environ.get("DASHBOARD_PORT") or DEFAULT_PORT)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(password))
-    print("dashboard on port %d (read-only)" % port, flush=True)
+    print("dashboard on port %d" % port, flush=True)
     server.serve_forever()
 
 

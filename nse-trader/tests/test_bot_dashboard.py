@@ -69,10 +69,11 @@ class DashboardControlTests(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def post(self, data, password=None):
+    def post(self, data, password=None, path="/control", headers=None):
         import urllib.request, urllib.error, urllib.parse
-        req = urllib.request.Request(self.base + "/control", data=urllib.parse.urlencode(data).encode(),
-                                     headers={"Authorization": basic(password or self.pw)})
+        hdrs = {"Authorization": basic(password or self.pw)}
+        hdrs.update(headers or {})
+        req = urllib.request.Request(self.base + path, data=urllib.parse.urlencode(data).encode(), headers=hdrs)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
             return opener.open(req).status
@@ -94,6 +95,58 @@ class DashboardControlTests(unittest.TestCase):
         self.assertEqual(self.post({"token": dashboard.control_token(self.pw), "action": "stop"},
                                    password="wrong-password-123"), 401)
         self.assertIsNone(kill_status())
+
+
+    def test_trade_refused_on_plain_http(self):
+        from nse_trader.bot import manual
+        form = {"token": dashboard.control_token(self.pw), "action": "buy", "symbol": "RELIANCE",
+                "qty": "10", "stop": "990", "target": "1020"}
+        self.assertEqual(self.post(form, path="/trade"), 403)
+        self.assertEqual(list(manual.requests_dir("paper").glob("*.json")), [])
+
+    def test_trade_queued_over_https_gateway(self):
+        from nse_trader.bot import manual
+        form = {"token": dashboard.control_token(self.pw), "action": "buy", "symbol": "RELIANCE",
+                "qty": "10", "stop": "990", "target": "1020"}
+        self.assertEqual(self.post(form, path="/trade", headers={"X-Forwarded-Proto": "https"}), 200)
+        self.assertEqual(len(list(manual.requests_dir("paper").glob("*.json"))), 1)
+
+    def test_trade_needs_token(self):
+        form = {"token": "nope", "action": "buy", "symbol": "RELIANCE", "qty": "10", "stop": "990", "target": "1020"}
+        self.assertEqual(self.post(form, path="/trade", headers={"X-Forwarded-Proto": "https"}), 403)
+
+
+class TradeGateTests(unittest.TestCase):
+    def test_only_private_gateway_with_https(self):
+        self.assertTrue(dashboard.trades_allowed("172.18.0.1", "https"))
+        self.assertFalse(dashboard.trades_allowed("172.18.0.1", "http"))
+        self.assertFalse(dashboard.trades_allowed("49.36.10.20", "https"))  # straight from the internet
+        self.assertFalse(dashboard.trades_allowed("not-an-ip", "https"))
+
+    def test_buttons_only_render_when_allowed(self):
+        from nse_trader.bot import dashboard_view as view
+        pos = {"status": "open", "tag": "ABCD1234", "symbol": "X", "side": "BUY", "stop": 90, "entry_price": 100}
+        self.assertEqual(view.position_buttons(pos, "t", False), "")
+        html_on = view.position_buttons(pos, "t", True)
+        self.assertIn("Exit now", html_on)
+        self.assertIn("Stop to cost", html_on)
+        self.assertNotIn("Buy at market", view.buy_form("t", False))
+
+    def test_research_panel_escapes_and_drops_unsafe_links(self):
+        from nse_trader.bot import dashboard_view as view
+        report = {"at": "2026-12-22 15:00", "indices": [{"symbol": "NIFTY", "ltp": 25400, "change_pct": -0.7}],
+                  "gainers": [{"symbol": "<b>X</b>", "ltp": 1, "change_pct": 2}], "losers": [],
+                  "picks": [{"underlying": "INDIGO", "option_type": "PE", "contract": "INDIGO26DEC5400PE",
+                             "premium": 44.5, "stop": 26.7, "target": 64.6, "lot_size": 150, "why": "w"}],
+                  "crude": {"configured": False},
+                  "news": [{"title": "ok", "link": "https://example.com/a", "source": "s"},
+                           {"title": "bad", "link": "javascript:alert(1)", "source": "s"}]}
+        out = view.research_html(report, "t", True)
+        self.assertIn("&lt;b&gt;X&lt;/b&gt;", out)
+        self.assertNotIn("javascript:", out)
+        self.assertIn("https://example.com/a", out)
+        self.assertIn("INDIGO26DEC5400PE", out)
+        self.assertIn("Fill order", out)
 
 
 if __name__ == "__main__":
