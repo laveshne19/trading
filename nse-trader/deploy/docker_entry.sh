@@ -53,13 +53,13 @@ run_backtests() {
   local day; day=$(date +%F)-$(git rev-parse --short HEAD 2>/dev/null || echo x)
   [ -f "data/backtest_${day}.done" ] && return 0
   python nse.py bot backtest --strategy orb --days 60 > data/backtest_orb.json.tmp 2> data/backtest_orb.err \
-    && mv data/backtest_orb.json.tmp data/backtest_orb.json
+    && mv data/backtest_orb.json.tmp data/backtest_orb.json || echo "BACKTEST orb exit $?"
   python nse.py bot backtest --strategy btst --days 120 > data/backtest_btst.json.tmp 2> data/backtest_btst.err \
-    && mv data/backtest_btst.json.tmp data/backtest_btst.json
+    && mv data/backtest_btst.json.tmp data/backtest_btst.json || echo "BACKTEST btst exit $?"
   [ -s data/backtest_orb.json ] && grep -q '"trades"' data/backtest_orb.json && touch "data/backtest_${day}.done"
   for k in orb btst; do  # one-line summary in the log (results only, no trade list)
     echo "BACKTEST $k: $(python -c "import json,sys;d=json.load(open('data/backtest_$k.json'));print({x:d.get(x) for x in ('days','trades','win_rate_pct','avg_win_inr','avg_loss_inr','net_pnl_inr','max_drawdown_inr','charges_inr','symbols')})" 2>&1 | head -c 900)"
-    echo "BACKTEST $k errors: $(tail -n 3 data/backtest_$k.err 2>/dev/null | head -c 600)"
+    echo "BACKTEST $k errors: $(tail -n 3 data/backtest_$k.err 2>/dev/null | head -c 600) | files: $(ls data/ | grep -i backtest | tr '\n' ' ') | tmp: $(head -c 300 data/backtest_$k.json.tmp 2>/dev/null)"
   done
   return 0
 }
