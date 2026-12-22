@@ -155,3 +155,21 @@ Your data stays in `nse-trader/data/`, which git ignores (set
 `NSE_TRADER_DATA` to keep it somewhere else): config, today's session, saved
 candles, the current signal/plan/order/risk verdict, and `journal.json`, the
 record of every approval, fill and exit.
+
+### Running it on a server (always on, works from your phone)
+
+The bot should run on a server with a fixed IP, not on a laptop: Groww needs
+that IP whitelisted for API orders, and a server keeps running when your
+computer is off. On a Linux VPS, as root, run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/laveshne19/trading/claude/cool-ritchie-0jdanj/nse-trader/deploy/setup_vps.sh | bash
+```
+
+It installs the bot under `/opt/trading` for a separate `nsebot` user, in
+paper mode, and starts it at 09:05 IST every weekday (systemd timer
+`nse-bot.timer`). Then put your keys in `/opt/trading/nse-trader/.env`.
+
+Phone alerts: install the free ntfy app, subscribe to a long random topic and
+set `NTFY_TOPIC` in `.env`. You get a push for every fill, exit, stop change,
+the daily-loss halt, any failed stop (urgent), and a summary after the close.

@@ -10,6 +10,7 @@ import hashlib
 import json
 
 from .. import journal, store
+from . import notify
 from .creds import redact
 
 KILL_FILE = "KILL"
@@ -74,12 +75,14 @@ class BotState:
         if day not in self.halted:
             self.halted[day] = reason
             self.save()
+            notify.send({"event": "halted", "at": day, "reason": reason})
 
     # -- journal (reuses nse_trader.journal so `day show` and risk see bot trades) --
     def log(self, at, event, **fields):
         """A decision or order event, appended to the mode's journal (secrets redacted)."""
         record = json.loads(redact(json.dumps(dict(fields, at=at, event=event, source="bot"), default=str)))
         journal.append(record, self.journal_file)
+        notify.send(record)
         return record
 
     def events(self):
