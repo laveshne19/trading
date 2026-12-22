@@ -1,0 +1,30 @@
+# nse-trader bot for Hostinger Docker manager (or any Docker host).
+# Paper mode only. Put GROWW_API_KEY, GROWW_TOTP_SECRET and NTFY_TOPIC in the
+# project's environment (Docker manager > nse-bot > Environment), never here.
+services:
+  nse-bot:
+    image: python:3.12
+    container_name: nse-bot
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Kolkata
+      GROWW_API_KEY: ${GROWW_API_KEY:-}
+      GROWW_TOTP_SECRET: ${GROWW_TOTP_SECRET:-}
+      GROWW_ACCESS_TOKEN: ${GROWW_ACCESS_TOKEN:-}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+    volumes:
+      - ./data:/data
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        rm -rf /opt/code
+        git clone -q --depth 1 -b claude/cool-ritchie-0jdanj https://github.com/laveshne19/trading.git /opt/code
+        pip install -q --root-user-action=ignore growwapi
+        exec bash /opt/code/nse-trader/deploy/docker_entry.sh
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
