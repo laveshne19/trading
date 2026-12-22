@@ -43,6 +43,9 @@ have_creds() {
   [ -n "${GROWW_API_KEY:-}" ] && { [ -n "${GROWW_TOTP_SECRET:-}" ] || [ -n "${GROWW_API_SECRET:-}" ]; }
 }
 
+# Read-only dashboard (needs DASHBOARD_PASSWORD); restarts itself if it stops.
+( while true; do python -m nse_trader.bot.dashboard; sleep 10; done ) &
+
 push "nse-bot started" "Paper mode. $(have_creds && echo 'Groww keys found.' || echo 'Waiting for Groww keys in the Docker project environment.')"
 ran_on="" warned_on="" tries=0
 while true; do
@@ -56,7 +59,8 @@ while true; do
       fi
     else
       echo "$(date) starting the trading day (paper)"
-      python nse.py bot run; code=$?
+      python nse.py bot run 2>&1 | tee -a data/last_run.log; code=${PIPESTATUS[0]}
+      tail -n 500 data/last_run.log > data/last_run.tmp && mv data/last_run.tmp data/last_run.log
       if [ $code -eq 0 ] || [ $tries -ge 3 ]; then
         ran_on="$day"; tries=0
         push "nse-trader day summary" "$(python nse.py bot status 2>&1 | head -c 3500)"

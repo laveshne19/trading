@@ -13,6 +13,7 @@ services:
       GROWW_TOTP_SECRET: ${GROWW_TOTP_SECRET:-}
       GROWW_ACCESS_TOKEN: ${GROWW_ACCESS_TOKEN:-}
       NTFY_TOPIC: ${NTFY_TOPIC:-}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       GROWW_API_KEY_1: ${GROWW_API_KEY_1:-}
       GROWW_API_KEY_2: ${GROWW_API_KEY_2:-}
       GROWW_API_KEY_3: ${GROWW_API_KEY_3:-}
@@ -21,6 +22,8 @@ services:
       GROWW_ACCESS_TOKEN_2: ${GROWW_ACCESS_TOKEN_2:-}
       GROWW_ACCESS_TOKEN_3: ${GROWW_ACCESS_TOKEN_3:-}
       GROWW_ACCESS_TOKEN_4: ${GROWW_ACCESS_TOKEN_4:-}
+    ports:
+      - "8095:8095"
     volumes:
       - ./data:/data
     command:
