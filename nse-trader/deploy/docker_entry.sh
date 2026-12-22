@@ -58,6 +58,8 @@ while true; do
         warned_on="$day"
       fi
     else
+      # Read-only account check (positions, margin) so the log proves the Groww link works.
+      python nse.py bot status --live 2>&1 | head -c 4000 || true
       echo "$(date) starting the trading day (paper)"
       python nse.py bot run 2>&1 | tee -a data/last_run.log; code=${PIPESTATUS[0]}
       tail -n 500 data/last_run.log > data/last_run.tmp && mv data/last_run.tmp data/last_run.log
