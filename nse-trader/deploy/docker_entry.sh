@@ -60,8 +60,17 @@ while true; do
     else
       # Read-only account check (positions, margin) so the log proves the Groww link works.
       python nse.py bot status --live 2>&1 | head -c 4000 || true
-      echo "$(date) starting the trading day (paper)"
-      python nse.py bot run 2>&1 | tee -a data/last_run.log; code=${PIPESTATUS[0]}
+      # Live only when BOT_MODE=live and today is on/after BOT_LIVE_FROM (YYYY-MM-DD).
+      mode=paper; run_args=""
+      if [ "${BOT_MODE:-paper}" = "live" ] && [ -n "${BOT_LIVE_FROM:-}" ] && [[ ! "$day" < "$BOT_LIVE_FROM" ]]; then
+        mode=live; run_args="--live --yes-live"
+        python nse.py config set bot.live_enabled true >/dev/null
+      else
+        python nse.py config set bot.live_enabled false >/dev/null
+      fi
+      echo "$(date) starting the trading day ($mode)"
+      [ "$mode" = live ] && push "nse-bot LIVE" "Bot started in LIVE mode on your Groww account. Limits: Rs 3000/trade, Rs 5000/day, 5 trades."
+      python nse.py bot run $run_args 2>&1 | tee -a data/last_run.log; code=${PIPESTATUS[0]}
       tail -n 500 data/last_run.log > data/last_run.tmp && mv data/last_run.tmp data/last_run.log
       if [ $code -eq 0 ] || [ $tries -ge 3 ]; then
         ran_on="$day"; tries=0
