@@ -4,7 +4,7 @@
   bot status [--live]                      limits, today's P&L, open positions
   bot flatten [--live]                     close every position the bot opened
   bot kill [--flatten | --off]             stop new orders (and optionally close all)
-  bot backtest --strategy orb|btst --days 60 [--data-dir DIR]
+  bot backtest --strategy orb|btst|gap --days 60 [--data-dir DIR]
 """
 
 import json
@@ -12,7 +12,7 @@ import sys
 
 from .. import config as config_mod
 from ..clock import now_ist, today_str
-from .backtest import FileData, backtest_btst, backtest_orb, fetch_history, report
+from .backtest import FileData, backtest_btst, backtest_gap, backtest_orb, fetch_history, report
 from .broker import BrokerError, PaperBroker
 from .creds import Credentials, load_dotenv
 from .runner import Bot
@@ -137,7 +137,12 @@ def _backtest(args, cfg, now):
         source = GrowwBroker(connect_client(creds), cfg["bot"]["max_orders_per_sec"])
     else:
         raise SystemExit("backtest needs candles: --data-dir DIR (SYMBOL-5m.json, SYMBOL-1d.json) or Groww credentials")
-    names = args.symbols.split(",") if args.symbols else cfg["bot"]["%s_watchlist" % args.strategy]
+    if args.symbols:
+        names = args.symbols.split(",")
+    elif args.strategy == "gap":
+        names = cfg["bot"]["gap"]["watchlist"]
+    else:
+        names = cfg["bot"]["%s_watchlist" % args.strategy]
     lots = dict((kv.split("=")[0].upper(), int(kv.split("=")[1])) for kv in (args.lot_size or []))
     data = {}
     for sym in names:
@@ -154,6 +159,8 @@ def _backtest(args, cfg, now):
             print("no market data for the trend filter: %s" % exc, file=sys.stderr)
     if args.strategy == "orb":
         trades = backtest_orb(cfg, {s: d[0] for s, d in data.items()}, {s: d[1] for s, d in data.items()}, market)
+    elif args.strategy == "gap":
+        trades = backtest_gap(cfg, data, lot_sizes=lots)
     else:
         trades = backtest_btst(cfg, data, args.atm_premium_pct, theta_pct=args.theta_pct, lot_sizes=lots)
     result = report(trades)
@@ -173,7 +180,7 @@ def add_parser(sub, common):
     b.add_argument("--data-dir", help="candle files for paper replay / backtest")
     b.add_argument("--flatten", action="store_true", help="with kill: also close all bot positions")
     b.add_argument("--off", action="store_true", help="with kill: switch the kill switch off")
-    b.add_argument("--strategy", choices=["orb", "btst"], default="btst")
+    b.add_argument("--strategy", choices=["orb", "btst", "gap"], default="btst")
     b.add_argument("--days", type=int, default=60)
     b.add_argument("--symbols", help="comma-separated, default: the strategy's watchlist")
     b.add_argument("--lot-size", action="append", help="SYMBOL=N for BTST sizing, repeatable")

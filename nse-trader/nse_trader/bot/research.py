@@ -22,7 +22,7 @@ from urllib.request import Request, urlopen
 
 from .. import store
 from ..clock import now_ist
-from . import analysis, marketfeed
+from . import analysis, marketfeed, mood
 from .creds import get_logger
 
 LIVE_SEC = 30
@@ -33,7 +33,8 @@ NEWS_TIMEOUT = 10
 NEWS_MAX = 12
 RESEARCH_FILE = "research.json"
 LIVE_FILE = "live.json"
-NEWS_QUERIES = ("NSE stock market India today", "Nifty Bank Nifty outlook", "crude oil price India stocks")
+NEWS_QUERIES = ("NSE stock market India today", "Nifty Bank Nifty outlook", "crude oil price India stocks",
+                "global markets overnight Wall Street", "geopolitical crisis markets")
 SOURCE_NOTE = "Public quotes (Yahoo Finance), may lag the exchange by up to a minute"
 
 
@@ -80,7 +81,7 @@ def news(queries=NEWS_QUERIES, fetch=None):
 
 
 def live_snapshot(now, fetch=None):
-    quotes = marketfeed.spark(analysis.INDEX_SYMBOLS + analysis.UNIVERSE, fetch=fetch)
+    quotes = marketfeed.spark(analysis.INDEX_SYMBOLS + list(mood.GLOBAL) + analysis.UNIVERSE, fetch=fetch)
     return {"at": now.strftime("%Y-%m-%d %H:%M:%S"), "source": SOURCE_NOTE, "quotes": quotes,
             "breadth": analysis.breadth(quotes)}
 
@@ -126,7 +127,8 @@ def build_report(now, live, rows, headlines, errors=None):
     return {"at": now.strftime("%Y-%m-%d %H:%M"), "source": SOURCE_NOTE, "rows": rows,
             "gainers": by_change[:6], "losers": list(reversed(by_change[-6:])) if by_change else [],
             "sectors": analysis.sectors(rows), "breadth": live.get("breadth"), "picks": picks,
-            "news": headlines, "errors": errors or []}
+            "news": headlines, "errors": errors or [],
+            "mood": mood.build(now, live.get("quotes") or {}, headlines)}
 
 
 def market_hours(now):

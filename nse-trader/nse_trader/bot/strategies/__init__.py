@@ -1,9 +1,10 @@
 """Strategy registry. Add a new strategy class here and name it in config bot.strategies."""
 
 from .btst import BTSTOptions
+from .gap import OpeningGap
 from .orb import OpeningRangeBreakout
 
-REGISTRY = {cls.name: cls for cls in (OpeningRangeBreakout, BTSTOptions)}
+REGISTRY = {cls.name: cls for cls in (OpeningRangeBreakout, BTSTOptions, OpeningGap)}
 
 
 def build(cfg, names=None):

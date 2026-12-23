@@ -56,8 +56,11 @@ run_backtests() {
     && sed -n '/^{/,$p' data/backtest_orb.json.tmp > data/backtest_orb.json || echo "BACKTEST orb exit $?"
   python nse.py bot backtest --strategy btst --days 120 > data/backtest_btst.json.tmp 2> data/backtest_btst.err \
     && sed -n '/^{/,$p' data/backtest_btst.json.tmp > data/backtest_btst.json || echo "BACKTEST btst exit $?"
+  python nse.py bot backtest --strategy gap --days 120 --lot-size NIFTY=65 --lot-size BANKNIFTY=30 \
+    > data/backtest_gap.json.tmp 2> data/backtest_gap.err \
+    && sed -n '/^{/,$p' data/backtest_gap.json.tmp > data/backtest_gap.json || echo "BACKTEST gap exit $?"
   [ -s data/backtest_orb.json ] && grep -q '"trades"' data/backtest_orb.json && touch "data/backtest_${day}.done"
-  for k in orb btst; do  # one-line summary in the log (results only, no trade list)
+  for k in orb btst gap; do  # one-line summary in the log (results only, no trade list)
     echo "BACKTEST $k: $(python -c "import json,sys;d=json.load(open('data/backtest_$k.json'));print({x:d.get(x) for x in ('days','trades','win_rate_pct','avg_win_inr','avg_loss_inr','net_pnl_inr','max_drawdown_inr','charges_inr','symbols')})" 2>&1 | head -c 900)"
     echo "BACKTEST $k errors: $(tail -n 3 data/backtest_$k.err 2>/dev/null | head -c 600) | files: $(ls data/ | grep -i backtest | tr '\n' ' ') | tmp: $(head -c 300 data/backtest_$k.json.tmp 2>/dev/null)"
   done
@@ -100,6 +103,7 @@ while true; do
         # Paper test at full speed: same Rs 3000 per-trade risk as live, but a wider
         # watchlist and more trades, so 1-2 days give enough trades to judge. Loss limits stay real.
         python nse.py config set bot.max_trades_per_day 12 >/dev/null
+        python nse.py config set bot.strategies '["orb","btst","gap"]' >/dev/null
         python nse.py config set bot.max_daily_loss_inr 5000 >/dev/null
         python nse.py config set bot.orb_watchlist '["RELIANCE","HDFCBANK","ICICIBANK","SBIN","AXISBANK","KOTAKBANK","INFY","TCS","HCLTECH","BAJFINANCE","MARUTI","M&M","TATASTEEL","HINDALCO","LT","ITC","SUNPHARMA","DRREDDY","INDIGO","BPCL","ONGC","ASIANPAINT","TITAN","BHARTIARTL"]' >/dev/null
         python nse.py config set bot.btst_watchlist '["NIFTY","BANKNIFTY","RELIANCE","HDFCBANK","ICICIBANK","SBIN","AXISBANK","INFY","TCS","MARUTI","M&M","TATASTEEL","LT","SUNPHARMA","DIVISLAB","LAURUSLABS","INDIGO","BPCL","HINDPETRO","IOC","ONGC","ASIANPAINT"]' >/dev/null

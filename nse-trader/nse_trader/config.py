@@ -69,6 +69,16 @@ DEFAULTS = {
         "option_entry_discount_pct": 2.0,
         "stock_entry": "limit",
         "holidays": [],
+        # opening gap on the indices: overnight news shows up as a gap; ride it while it holds
+        "gap": {
+            "watchlist": ["NIFTY", "BANKNIFTY"],
+            "entry_from": "09:20",
+            "entry_to": "09:45",
+            "gap_pct": 0.5,
+            "premium_stop_pct": 30,
+            "target_pct": 150,
+            "max_premium_inr": 400,
+        },
         "btst": {
             "scan_from": "15:00",
             "entry_from": "15:15",

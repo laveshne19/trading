@@ -30,6 +30,7 @@ from .strategies.base import Signal
 from .strategies.btst import evaluate as btst_evaluate
 from .strategies.orb import OpeningRangeBreakout
 from .strategies import trend
+from .strategies.gap import evaluate as gap_evaluate
 
 STEP = timedelta(minutes=5)
 DISCLAIMER = ("Backtest results are not a forecast. BTST option results are modelled from underlying "
@@ -247,6 +248,50 @@ def backtest_btst(cfg, data_by_symbol, atm_premium_pct=1.0, delta=0.5, theta_pct
             t["at"] = "15:15"
             t["option"] = "CE" if sign > 0 else "PE"
             trades.append(t)
+    return _apply_day_limits(trades, cfg)
+
+
+def backtest_gap(cfg, data_by_symbol, atm_premium_pct=0.5, delta=0.5, decay_pct=3.0, lot_sizes=None):
+    """Opening-gap trades on the indices. The option premium is modelled from the index
+    move (no old option prices on Groww), so read this as a guide, not a fill record."""
+    gate, bot = RiskGate(cfg), cfg["bot"]
+    g = bot["gap"]
+    entry_from, entry_to = parse_hhmm(g["entry_from"]), parse_hhmm(g["entry_to"])
+    square, slip, trades = parse_hhmm(bot["square_off"]), bot["paper"]["slippage_pct"], []
+    for symbol, (bars, daily) in data_by_symbol.items():
+        for day in sorted({x.start.date() for x in bars}):
+            prev = [d for d in daily if d.start.date() < day]
+            todays = session_bars(bars, day)
+            if not prev or not todays:
+                continue
+            for i, bar in enumerate(todays):
+                now = bar.start + STEP
+                if now.time() < entry_from:
+                    continue
+                if now.time() > entry_to:
+                    break
+                setup, _ = gap_evaluate(symbol, todays[:i + 1], prev[-1].close, g)
+                if not setup:
+                    continue
+                spot, sign = setup["spot"], (1 if setup["view"] == "long" else -1)
+                premium = round(spot * atm_premium_pct / 100.0, 2)
+                stop_p = premium * (1 - g["premium_stop_pct"] / 100.0)
+                sig = Signal("gap", symbol, symbol, "NSE", "FNO", "OPT", "BUY", premium, stop_p,
+                             premium * (1 + g["target_pct"] / 100.0), "", lot_size=(lot_sizes or {}).get(symbol, 1))
+                qty, _ = gate.size(sig, bot["max_loss_per_trade_inr"])
+                if qty <= 0:
+                    break
+                u_stop = spot + sign * (stop_p - premium) / delta
+                side_u = "BUY" if sign > 0 else "SELL"
+                u_exit, why = _walk_trailing(todays[i + 1:], side_u, spot, u_stop, square,
+                                             bot["trail"]["breakeven_at_r"], bot["trail"]["trail_by_r"])
+                if u_exit is not None:
+                    exit_p = max(premium + sign * (u_exit - spot) * delta - premium * decay_pct / 100.0, 0.05)
+                    t = _trade(symbol, "gap", "BUY", premium, round(exit_p, 2), qty, "OPT", day.isoformat(),
+                               "%s (gap %+.2f%%)" % (why, setup["gap_pct"]), slip)
+                    t["at"] = now.strftime("%H:%M")
+                    trades.append(t)
+                break
     return _apply_day_limits(trades, cfg)
 
 

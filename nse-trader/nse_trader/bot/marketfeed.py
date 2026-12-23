@@ -23,7 +23,7 @@ TIMEOUT = 12
 SPARK_BATCH = 20
 IST = timezone(timedelta(hours=5, minutes=30))
 SPECIAL = {"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK", "INDIAVIX": "^INDIAVIX", "BRENT": "BZ=F",
-           "USDINR": "INR=X"}
+           "USDINR": "INR=X", "SPFUT": "ES=F", "NIKKEI": "^N225"}
 
 
 def ysym(symbol):

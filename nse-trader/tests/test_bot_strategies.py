@@ -130,7 +130,7 @@ class ORBTests(TempDataTest):
         self.assertTrue(any("data error" in n for n in strat.notes))
 
     def test_registry(self):
-        self.assertEqual(sorted(REGISTRY), ["btst", "orb"])
+        self.assertEqual(sorted(REGISTRY), ["btst", "gap", "orb"])
         self.assertEqual([s.name for s in build(cfg())], ["orb", "btst"])
         with self.assertRaises(ValueError):
             build(cfg(), ["nope"])

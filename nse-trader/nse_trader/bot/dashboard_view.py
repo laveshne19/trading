@@ -177,6 +177,22 @@ def news_html(items):
     return '<div class="card"><h2>Market news</h2><ul class="news">%s</ul></div>' % (lis or '<li class="muted">No headlines yet</li>')
 
 
+def mood_html(mood):
+    """Overnight mood card: US futures, Nikkei and the headline score."""
+    if not mood:
+        return ""
+    cls = {"risk_off": "dn", "risk_on": "up"}.get(mood.get("label"), "muted")
+
+    def pct(v):
+        return "&ndash;" if v is None else '<span class="%s">%+.2f%%</span>' % ("up" if v >= 0 else "dn", v)
+    hits = ", ".join(esc(h) for h in mood.get("news_hits") or []) or "none"
+    return ('<div class="card"><div class="label">Overnight mood <span class="muted small">%s</span></div>'
+            '<p class="%s"><b>%s</b></p><p class="small">US futures %s &middot; Nikkei %s &middot; news score %s</p>'
+            '<p class="muted small">Words found: %s</p></div>') % (
+        esc(mood.get("at")), cls, esc(mood.get("summary")), pct(mood.get("us_futures_pct")),
+        pct(mood.get("nikkei_pct")), esc(mood.get("news_score")), hits)
+
+
 def research_html(report, live, token, trades_on):
     report = report or {}
     head = '<h2 class="section">Live market <span class="muted small" data-live-at>%s</span></h2>' % esc(
@@ -188,6 +204,7 @@ def research_html(report, live, token, trades_on):
                   signals(report.get("rows"))]
     else:
         parts.append('<div class="card muted">Deep analysis is running. It appears here within a few minutes.</div>')
+    parts.append(mood_html(report.get("mood")))
     parts.append(news_html(report.get("news")))
     if (live or {}).get("source"):
         parts.append('<p class="muted small center">%s. Analysis is a guide, not a guarantee: check the chart before you trade.</p>'
