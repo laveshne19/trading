@@ -108,6 +108,14 @@ class OrderManager:
             return None
         fill = float(st.get("avg_price") or sig.entry)
         pos.update(status="open", qty=filled, entry_price=fill)
+        # measure risk and target from the real fill, not the planned price, so slippage
+        # cannot leave a trade with a target nearer than its stop
+        risk = abs(fill - pos["stop"])
+        if risk > 0:
+            sign = 1 if pos["side"] == "BUY" else -1
+            pos["initial_risk"] = round(risk, 4)
+            pos["target"] = round_tick(fill + sign * self.bot["min_reward_risk"] * risk, self.tick,
+                                       "up" if sign > 0 else "down")
         self.state.put(pos)
         self.state.log(_stamp(now), "filled", id=tag, price=fill, qty=filled)
         self.protect(pos, now)

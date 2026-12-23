@@ -43,6 +43,24 @@ def set_kill(mode):
     return mode
 
 
+# -- strategy switches (the Algo tab turns each strategy on or off) ----------
+
+STRATEGY_SWITCH_FILE = "bot/strategies_off.json"
+
+
+def strategies_off():
+    """Names of strategies switched off from the dashboard."""
+    data = store.read_json(STRATEGY_SWITCH_FILE, [])
+    return {str(x) for x in data} if isinstance(data, list) else set()
+
+
+def set_strategy(name, on):
+    off = strategies_off()
+    (off.discard if on else off.add)(name)
+    store.write_json(STRATEGY_SWITCH_FILE, sorted(off))
+    return off
+
+
 # -- persistent state --------------------------------------------------------
 
 class BotState:

@@ -98,9 +98,9 @@ while true; do
       else
         python nse.py config set bot.live_enabled false >/dev/null
         # Paper test at full speed: same Rs 3000 per-trade risk as live, but a wider
-        # watchlist, more trades and a high day cap, so 1-2 days give enough trades to judge.
+        # watchlist and more trades, so 1-2 days give enough trades to judge. Loss limits stay real.
         python nse.py config set bot.max_trades_per_day 12 >/dev/null
-        python nse.py config set bot.max_daily_loss_inr 15000 >/dev/null
+        python nse.py config set bot.max_daily_loss_inr 5000 >/dev/null
         python nse.py config set bot.orb_watchlist '["RELIANCE","HDFCBANK","ICICIBANK","SBIN","AXISBANK","KOTAKBANK","INFY","TCS","HCLTECH","BAJFINANCE","MARUTI","M&M","TATASTEEL","HINDALCO","LT","ITC","SUNPHARMA","DRREDDY","INDIGO","BPCL","ONGC","ASIANPAINT","TITAN","BHARTIARTL"]' >/dev/null
         python nse.py config set bot.btst_watchlist '["NIFTY","BANKNIFTY","RELIANCE","HDFCBANK","ICICIBANK","SBIN","AXISBANK","INFY","TCS","MARUTI","M&M","TATASTEEL","LT","SUNPHARMA","DIVISLAB","LAURUSLABS","INDIGO","BPCL","HINDPETRO","IOC","ONGC","ASIANPAINT"]' >/dev/null
       fi

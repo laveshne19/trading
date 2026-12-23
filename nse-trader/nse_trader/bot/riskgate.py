@@ -53,13 +53,16 @@ class RiskGate:
             risk = max(risk, sig.entry * self.bot["btst"]["overnight_risk_pct"] / 100.0)
         return risk
 
-    def size(self, sig, room_inr, available_margin=None):
+    def size(self, sig, room_inr, available_margin=None, open_value=0.0):
         """Whole lots inside every limit. Returns (qty, decided_by)."""
         lot = max(int(sig.lot_size or 1), 1)
         unit = self.unit_risk(sig)
         if unit <= 0:
             return 0, "zero risk distance"
         by = {"loss limit": math.floor(min(self.bot["max_loss_per_trade_inr"], room_inr) / (unit * lot) + 1e-9)}
+        cap = self.bot.get("max_open_value_inr")
+        if cap:
+            by["capital limit"] = math.floor(max(cap - open_value, 0) / (sig.entry * lot) + 1e-9)
         if sig.kind == "OPT" and sig.side == "BUY":
             budget = self.bot["capital_inr"] * self.cfg["max_capital_per_trade_pct"] / 100.0
             by["capital per trade"] = math.floor(budget / (sig.entry * lot) + 1e-9)
@@ -131,7 +134,9 @@ class RiskGate:
                 blocks.append("already in a %s trade" % sig.underlying)
                 break
 
-        qty, decided = self.size(sig, max(room, 0), available_margin) if not blocks else (0, "")
+        open_value = sum(float(p.get("entry_price") or p.get("entry") or 0) * int(p.get("qty") or 0)
+                         for p in state.open_positions())
+        qty, decided = self.size(sig, max(room, 0), available_margin, open_value) if not blocks else (0, "")
         if not blocks and qty <= 0:
             blocks.append("no size fits (%s): one lot risks Rs %.0f, limit Rs %.0f"
                           % (decided, self.unit_risk(sig) * (sig.lot_size or 1),

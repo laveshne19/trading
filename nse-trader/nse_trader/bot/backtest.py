@@ -113,6 +113,29 @@ def _walk(bars, side, stop, target, last_time):
     return (bars[-1].close, "end of data") if bars else (None, "no bars")
 
 
+def _walk_trailing(bars, side, entry, stop, last_time, breakeven_at_r=1.0, trail_by_r=1.0):
+    """Exit with no fixed target: the stop moves to entry at +1R, then trails trail_by_r
+    risk units behind the best price. Each bar checks the stop first (worst case), then
+    lets the bar's extreme move the stop for the next bar."""
+    long_ = side == "BUY"
+    r = abs(entry - stop)
+    best = entry
+    for b in bars:
+        if long_ and b.open <= stop or not long_ and b.open >= stop:
+            return b.open, "gap through stop"
+        if long_ and b.low <= stop or not long_ and b.high >= stop:
+            return stop, "trailing stop" if (stop - entry) * (1 if long_ else -1) >= 0 else "stop"
+        if (b.start + STEP).time() >= last_time:
+            return b.close, "time exit"
+        best = max(best, b.high) if long_ else min(best, b.low)
+        move = (best - entry) if long_ else (entry - best)
+        if r > 0 and move >= breakeven_at_r * r:
+            trailed = best - trail_by_r * r if long_ else best + trail_by_r * r
+            new = max(entry, trailed) if long_ else min(entry, trailed)
+            stop = max(stop, new) if long_ else min(stop, new)
+    return (bars[-1].close, "end of data") if bars else (None, "no bars")
+
+
 def _apply_day_limits(trades, cfg):
     """Keep trades in time order within the trade cap and the daily loss halt."""
     bot, kept = cfg["bot"], []
@@ -148,7 +171,11 @@ def backtest_orb(cfg, bars_by_symbol):
                 qty, _ = gate.size(sig, bot["max_loss_per_trade_inr"])
                 if qty <= 0:
                     break
-                exit_, why = _walk(todays[i + 1:], sig.side, sig.stop, sig.target, square)
+                if bot.get("let_profits_run"):
+                    exit_, why = _walk_trailing(todays[i + 1:], sig.side, sig.entry, sig.stop, square,
+                                                bot["trail"]["breakeven_at_r"], bot["trail"]["trail_by_r"])
+                else:
+                    exit_, why = _walk(todays[i + 1:], sig.side, sig.stop, sig.target, square)
                 if exit_ is not None:
                     t = _trade(symbol, "orb", sig.side, sig.entry, exit_, qty, "EQ", day.isoformat(), why, slip)
                     t["at"] = now.strftime("%H:%M")

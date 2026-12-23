@@ -21,7 +21,7 @@ from .context import MarketContext
 from .creds import get_logger
 from .orders import OrderManager
 from .riskgate import RiskGate, tightens
-from .state import BotState, kill_status
+from .state import BotState, kill_status, strategies_off
 from .strategies.crude import allows as crude_allows
 
 
@@ -155,6 +155,8 @@ class Bot:
     def exit_reason(self, pos, ltp, now):
         long_ = pos["side"] == "BUY"
         target_hit = ltp is not None and ((long_ and ltp >= pos["target"]) or (not long_ and ltp <= pos["target"]))
+        if self.bot.get("let_profits_run"):
+            target_hit = False  # the trailing stop takes profits, so a winner is never capped
         t = now.time()
         if pos["hold"] == "overnight":
             opened = datetime.strptime(pos["opened_at"][:10], "%Y-%m-%d").date()
@@ -178,8 +180,9 @@ class Bot:
         ctx = MarketContext(self.broker, self.cfg, now, self._cache)
         crude = ctx.crude_change()
         margin = None
+        switched_off = strategies_off()
         for strat in self.strategies:
-            if not strat.wants_scan(now):
+            if strat.name in switched_off or not strat.wants_scan(now):
                 continue
             try:
                 signals = strat.scan(ctx)

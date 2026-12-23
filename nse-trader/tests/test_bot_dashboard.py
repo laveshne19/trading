@@ -97,6 +97,36 @@ class DashboardControlTests(unittest.TestCase):
         self.assertIsNone(kill_status())
 
 
+    def get(self, path):
+        import urllib.request
+        req = urllib.request.Request(self.base + path, headers={"Authorization": basic(self.pw)})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        r = opener.open(req)
+        return r.status, r.read().decode("utf-8")
+
+    def test_algo_tab_renders_with_switches(self):
+        status, body = self.get("/algo")
+        self.assertEqual(status, 200)
+        self.assertIn("Algo engine", body)
+        self.assertIn("Opening Range Breakout", body)
+        self.assertIn("/algo/toggle", body)
+        self.assertIn('href="/algo"', self.get("/")[1])
+
+    def test_algo_toggle_turns_a_strategy_off_and_on(self):
+        from nse_trader.bot.state import strategies_off
+        token = dashboard.control_token(self.pw)
+        self.assertEqual(self.post({"token": token, "strategy": "orb", "action": "off"}, path="/algo/toggle"), 200)
+        self.assertEqual(strategies_off(), {"orb"})
+        self.post({"token": token, "strategy": "orb", "action": "on"}, path="/algo/toggle")
+        self.assertEqual(strategies_off(), set())
+
+    def test_algo_toggle_refuses_unknown_strategy_or_bad_token(self):
+        from nse_trader.bot.state import strategies_off
+        token = dashboard.control_token(self.pw)
+        self.assertEqual(self.post({"token": token, "strategy": "../x", "action": "off"}, path="/algo/toggle"), 403)
+        self.assertEqual(self.post({"token": "bad", "strategy": "orb", "action": "off"}, path="/algo/toggle"), 403)
+        self.assertEqual(strategies_off(), set())
+
     def test_trade_refused_on_plain_http(self):
         from nse_trader.bot import manual
         form = {"token": dashboard.control_token(self.pw), "action": "buy", "symbol": "RELIANCE",

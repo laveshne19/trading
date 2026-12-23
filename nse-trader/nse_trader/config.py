@@ -40,7 +40,11 @@ DEFAULTS = {
         "max_loss_per_trade_inr": 3000,
         "max_daily_loss_inr": 5000,
         "max_trades_per_day": 5,
-        "capital_inr": 150000,
+        "capital_inr": 100000,
+        # most money the bot may have in open trades at once (stock value or option premium)
+        "max_open_value_inr": 100000,
+        # no fixed profit target: winners run, and the trailing stop takes the exit
+        "let_profits_run": True,
         "strategies": ["orb", "btst"],
         "orb_watchlist": ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "SBIN", "TCS",
                           "INDIGO", "BPCL", "ONGC", "ASIANPAINT"],

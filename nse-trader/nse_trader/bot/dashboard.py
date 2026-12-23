@@ -23,11 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .. import config as config_mod
 from .. import store
 from ..clock import now_ist, today_str
+from . import algo_view
 from . import dashboard_view as view
 from . import manual
 from .creds import redact
 from .research import LIVE_FILE, RESEARCH_FILE
-from .state import BotState, kill_status, set_kill
+from .state import BotState, kill_status, set_kill, set_strategy, strategies_off
 
 DEFAULT_PORT = 8095
 EVENTS_SHOWN = 40
@@ -96,6 +97,17 @@ def snapshot(now=None):
         "live": store.read_json(LIVE_FILE, None),
         "backtests": {"orb": _backtest("orb"), "btst": _backtest("btst")},
         "paper_days": paper_record(),
+        "algo": {
+            "enabled": list(bot_cfg.get("strategies") or []),
+            "off": sorted(strategies_off()),
+            "stats": algo_view.strategy_stats(state.positions.values()),
+            "capital_limit": bot_cfg.get("max_open_value_inr"),
+            "open_value": algo_view.open_value(state.open_positions()),
+            "let_profits_run": bool(bot_cfg.get("let_profits_run")),
+            "trail": bot_cfg.get("trail") or {},
+            "min_reward_risk": bot_cfg.get("min_reward_risk"),
+            "events": [e for e in state.events() if str(e.get("at", "")).startswith(day)][-200:][::-1],
+        },
     }
 
 
@@ -152,7 +164,7 @@ PAGE = """<!DOCTYPE html>
 <title>NSE Trader Pro</title>
 <style>%(css)s</style></head><body><main>
 <header class="top"><div class="brand">NSE Trader <span>Pro</span></div>
-<span class="tag %(mode_class)s">%(mode)s</span>%(status)s<span class="sub">%(access)s</span><span id="clock"></span></header>
+<span class="tag %(mode_class)s">%(mode)s</span>%(status)s<span class="sub">%(access)s</span><span id="clock"></span>%(nav)s</header>
 %(ticker)s%(msg)s
 <div class="grid">
   <div class="card"><div class="label">Today's booked P&amp;L</div><div class="value %(pnl_class)s">%(pnl)s</div></div>
@@ -210,7 +222,8 @@ def render(snap, token="", trades_on=False, prefill=None, msg="", why_off=""):
         bits.append('<span class="tag ok">Running</span>')
     return PAGE % {
         "track": view.track_record(snap.get("backtests") or {}, snap.get("paper_days") or []),
-        "css": view.CSS, "js": view.LIVE_JS, "ticker": view.ticker(snap.get("live")),
+        "css": view.CSS + algo_view.NAV_CSS, "js": view.LIVE_JS, "ticker": view.ticker(snap.get("live")),
+        "nav": algo_view.nav("/"),
         "access": "Trading buttons on (secure)" if trades_on else "View and stop only",
         "msg": '<div class="msg">%s</div>' % html.escape(msg) if msg else "",
         "buy_form": view.buy_form(token, trades_on, prefill, why_off),
@@ -316,12 +329,17 @@ def make_handler(password):
                 page = render(snap, control_token(password), trades_on, prefill if trades_on else None,
                               q.get("msg", "")[:300], why_off)
                 return self._send(200, page, "text/html; charset=utf-8")
+            if url.path == "/algo":
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                page = algo_view.render_algo(snap, control_token(password), view.CSS + algo_view.NAV_CSS,
+                                             algo_view.nav("/algo"), q.get("msg", "")[:300])
+                return self._send(200, page, "text/html; charset=utf-8")
             return self._send(404, "Not found", "text/plain; charset=utf-8")
 
         def do_POST(self):
             if not authorized(self.headers.get("Authorization"), password):
                 return self._send(401, "Password required", "text/plain; charset=utf-8")
-            if self.path not in ("/control", "/trade"):
+            if self.path not in ("/control", "/trade", "/algo/toggle"):
                 return self._send(404, "Not found", "text/plain; charset=utf-8")
             try:
                 length = min(int(self.headers.get("Content-Length") or 0), 2048)
@@ -331,6 +349,16 @@ def make_handler(password):
             token, action = form.get("token", ""), form.get("action", "")
             if not hmac.compare_digest(token.encode(), control_token(password).encode()):
                 return self._send(403, "Refused", "text/plain; charset=utf-8")
+            if self.path == "/algo/toggle":
+                name = form.get("strategy", "")
+                if name not in algo_view.STRATEGIES or action not in ("on", "off"):
+                    return self._send(403, "Refused", "text/plain; charset=utf-8")
+                set_strategy(name, action == "on")
+                self.send_response(303)
+                self.send_header("Location", "/algo?" + urlencode({"msg": "%s turned %s" % (name.upper(), action)}))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
             if self.path == "/control":
                 if action not in CONTROL_ACTIONS:
                     return self._send(403, "Refused", "text/plain; charset=utf-8")
