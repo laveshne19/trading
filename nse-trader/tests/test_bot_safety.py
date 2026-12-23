@@ -242,6 +242,21 @@ class RunnerTests(TempDataTest):
         self.assertEqual([e["symbol"] for e in out["exited"]], ["RELIANCE"])
         self.assertEqual(len(bot.state.open_positions()), 1)  # the BTST option is held overnight
 
+    def test_intraday_trade_left_from_yesterday_closes_at_the_open(self):
+        bot, broker, data = self.make_bot(prices={"RELIANCE": 1000.0})
+        bot.om.enter(eq_signal(), 300, at("10:00"))
+        out = bot.tick(at("09:16", "2026-12-22"))
+        self.assertEqual([e["symbol"] for e in out["exited"]], ["RELIANCE"])
+        self.assertIn("left open", out["exited"][0]["reason"])
+
+    def test_exit_goes_ahead_when_the_broker_forgot_the_stop(self):
+        bot, broker, data = self.make_bot(prices={"RELIANCE": 1000.0})
+        pos = bot.om.enter(eq_signal(), 300, at("10:00"))
+        pos["stop_order_id"] = "lost-after-restart"
+        bot.state.put(pos)
+        out = bot.tick(at("15:11"))
+        self.assertEqual([e["symbol"] for e in out["exited"]], ["RELIANCE"])
+
     def test_btst_morning_target_and_time_exit(self):
         bot, broker, data = self.make_bot(prices={"NIFTY26D2425600CE": 100.0})
         bot.om.enter(opt_signal(), 65, at("15:20"))

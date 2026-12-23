@@ -169,6 +169,9 @@ class Bot:
             if t >= parse_hhmm(b["exit_from"]) and target_hit:
                 return "target %.2f hit" % pos["target"]
             return None
+        opened_day = (pos.get("opened_at") or "")[:10]
+        if opened_day and opened_day < now.strftime("%Y-%m-%d"):
+            return "intraday trade left open from %s: closing now" % opened_day
         if t >= parse_hhmm(self.bot["square_off"]):
             return "intraday square-off %s" % self.bot["square_off"]
         if target_hit:

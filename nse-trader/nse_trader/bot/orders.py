@@ -251,7 +251,11 @@ class OrderManager:
             try:
                 self.broker.cancel_order(sid, segment=pos["segment"])
             except BrokerError:
-                st = self.broker.order_status(sid, segment=pos["segment"])
+                try:
+                    st = self.broker.order_status(sid, segment=pos["segment"])
+                except BrokerError:
+                    st = {"status": "UNKNOWN"}  # the broker no longer knows the stop: close at market anyway
+                    self.state.log(_stamp(now), "stop_unknown", id=pos["tag"], order_id=sid)
                 if st["status"] == COMPLETE:
                     return self._close(pos, float(st.get("avg_price") or pos["stop"]), "stop hit", now)
         pos["exit_seq"] = pos.get("exit_seq", 0) + 1
