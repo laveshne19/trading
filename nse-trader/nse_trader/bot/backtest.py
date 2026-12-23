@@ -29,6 +29,7 @@ from .riskgate import RiskGate
 from .strategies.base import Signal
 from .strategies.btst import evaluate as btst_evaluate
 from .strategies.orb import OpeningRangeBreakout
+from .strategies import trend
 
 STEP = timedelta(minutes=5)
 DISCLAIMER = ("Backtest results are not a forecast. BTST option results are modelled from underlying "
@@ -82,7 +83,12 @@ def fetch_history(broker, symbol, days, now, exchange="NSE", segment="CASH", wit
         for bar in broker.candles(exchange, segment, symbol, chunk, stop, 5):
             intraday[bar.start] = bar  # chunk edges overlap: keep one copy per bar
         chunk = stop
-    daily = broker.candles(exchange, segment, symbol, start - timedelta(days=60), end, 1440) if with_daily else []
+    daily = []
+    if with_daily:
+        try:
+            daily = broker.candles(exchange, segment, symbol, start - timedelta(days=60), end, 1440)
+        except BrokerError:
+            daily = []  # the trend filter then runs on the market half only
     return [intraday[k] for k in sorted(intraday)], daily
 
 
@@ -154,8 +160,22 @@ def _apply_day_limits(trades, cfg):
     return kept
 
 
-def backtest_orb(cfg, bars_by_symbol):
+def _market_pct_at(market, day, now):
+    """Nifty % change vs the previous session's close, at `now` on `day`. None without data."""
+    if not market:
+        return None
+    bars, daily = market
+    prev = [d for d in daily if d.start.date() < day]
+    upto = [b for b in session_bars(bars, day) if b.start + STEP <= now]
+    if not prev or not upto:
+        return None
+    return trend.market_change_pct(prev[-1].close, upto[-1].close)
+
+
+def backtest_orb(cfg, bars_by_symbol, daily_by_symbol=None, market=None):
+    """daily_by_symbol and market (Nifty 5-minute bars, daily bars) switch on the trend filter."""
     strat, gate, bot = OpeningRangeBreakout(cfg), RiskGate(cfg), cfg["bot"]
+    tcfg = bot.get("trend_filter") or {}
     slip, square = bot["paper"]["slippage_pct"], parse_hhmm(bot["square_off"])
     trades = []
     for symbol, bars in bars_by_symbol.items():
@@ -168,6 +188,12 @@ def backtest_orb(cfg, bars_by_symbol):
                 sig, _ = strat.evaluate(symbol, todays[:i + 1], now)
                 if not sig:
                     continue
+                if tcfg.get("enabled") and (daily_by_symbol or market):
+                    closes = [d.close for d in (daily_by_symbol or {}).get(symbol, []) if d.start.date() < day]
+                    ok, _ = trend.allows(sig.meta.get("view"), closes, bar.close,
+                                         _market_pct_at(market, day, now), tcfg)
+                    if not ok:
+                        continue
                 qty, _ = gate.size(sig, bot["max_loss_per_trade_inr"])
                 if qty <= 0:
                     break

@@ -57,10 +57,17 @@ DEFAULTS = {
         "poll_seconds": 20,
         "max_orders_per_sec": 2,
         "fill_timeout_sec": 20,
-        "option_entry_buffer_pct": 1.0,
         "option_stop_limit_buffer_pct": 5.0,
         "option_stop_grace_sec": 30,
         "trail": {"breakeven_at_r": 1.0, "trail_by_r": 1.0},
+        # trade only with Nifty's direction and the stock's daily trend
+        "trend_filter": {"enabled": True, "ema_days": 20, "market_symbol": "NIFTY",
+                         "market_threshold_pct": 0.25},
+        # options: once the premium is up at_pct, the stop locks keep_pct profit; it then trails
+        "profit_lock": {"at_pct": 12.0, "keep_pct": 5.0},
+        # entry limits: options buy this far under the live price, stocks never chase past the signal
+        "option_entry_discount_pct": 2.0,
+        "stock_entry": "limit",
         "holidays": [],
         "btst": {
             "scan_from": "15:00",

@@ -24,7 +24,8 @@ def at(hhmm, day=DAY):
 
 def cfg(**bot):
     # older tests check fixed targets and uncapped sizing; new tests switch these on themselves
-    bot = dict({"let_profits_run": False, "max_open_value_inr": 0}, **bot)
+    bot = dict({"let_profits_run": False, "max_open_value_inr": 0, "trend_filter": {"enabled": False},
+                "profit_lock": {}, "option_entry_discount_pct": -1.0, "stock_entry": "market"}, **bot)
     c = config_mod.merged({"bot": bot})
     c["allow"] = {"equity_intraday": True, "futures": True, "options_buy": True, "options_sell": True}
     return c

@@ -23,6 +23,7 @@ from .orders import OrderManager
 from .riskgate import RiskGate, tightens
 from .state import BotState, kill_status, strategies_off
 from .strategies.crude import allows as crude_allows
+from .strategies import trend
 
 
 class Bot:
@@ -200,6 +201,13 @@ class Bot:
                     continue
                 if note:
                     sig.reason += "; " + note
+                ok, note = self.trend_check(ctx, sig)
+                if not ok:
+                    self._note(now, "rejected", key, signal=sig.to_dict(), why=note)
+                    out["skipped"].append({"symbol": sig.symbol, "why": note})
+                    continue
+                if note:
+                    sig.reason += "; " + note
                 if margin is None:
                     try:
                         margin = self.broker.available_margin()
@@ -217,6 +225,24 @@ class Bot:
                                            "stop": pos["stop"], "target": pos["target"], "reason": sig.reason})
                     if pos["status"] == "open":
                         open_risk += decision.risk_inr
+
+    def trend_check(self, ctx, sig):
+        """Trend filter on the signal's underlying and on Nifty. Data errors fail open."""
+        cfg = self.bot.get("trend_filter") or {}
+        if not cfg.get("enabled"):
+            return True, ""
+        try:
+            closes = [b.close for b in ctx.daily(sig.underlying)]
+            price = ctx.ltp(sig.underlying)
+        except (BrokerError, ValueError):
+            closes, price = [], None
+        market = cfg.get("market_symbol", "NIFTY")
+        try:
+            prev = ctx.daily(market)
+            market_pct = trend.market_change_pct(prev[-1].close if prev else None, ctx.ltp(market))
+        except (BrokerError, ValueError, IndexError):
+            market_pct = None
+        return trend.allows(sig.meta.get("view"), closes, price, market_pct, cfg)
 
     # -- dashboard requests -------------------------------------------------
     def process_manual(self, now, out, open_pnl, open_risk):

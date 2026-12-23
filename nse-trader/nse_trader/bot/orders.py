@@ -75,10 +75,7 @@ class OrderManager:
             return None  # already traded this setup today
         pos = dict(sig.to_dict(), tag=tag, qty=int(qty), planned_entry=sig.entry, status="pending",
                    opened_at=_stamp(now), initial_risk=abs(sig.entry - sig.stop), stop_seq=0, exit_seq=0)
-        order_type, price = MARKET, None
-        if sig.kind == "OPT":
-            order_type = LIMIT
-            price = round_tick(sig.entry * (1 + self.bot["option_entry_buffer_pct"] / 100.0), self.tick, "up")
+        order_type, price = self.entry_order(sig)
         self.state.log(_stamp(now), "approved", id=tag, reason=sig.reason, order={
             "symbol": sig.symbol, "underlying": sig.underlying, "kind": sig.kind, "side": sig.side,
             "qty": int(qty), "lot_size": sig.lot_size, "entry": sig.entry, "stop": sig.stop,
@@ -121,6 +118,29 @@ class OrderManager:
         self.protect(pos, now)
         return pos
 
+    def entry_order(self, sig):
+        """Always a limit, never a chase. Options bid a little under the live premium
+        (the user's rule: a lower limit fills most of the time and buys cheaper); stocks
+        bid at the signal price, so a fast move past it is skipped rather than chased."""
+        buy = sig.side == "BUY"
+        if sig.kind == "OPT":
+            discount = float(self.bot.get("option_entry_discount_pct", 0.0))
+            return LIMIT, round_tick(sig.entry * (1 - discount / 100.0), self.tick, "down" if buy else "up")
+        if self.bot.get("stock_entry", "limit") == "market":
+            return MARKET, None
+        return LIMIT, round_tick(sig.entry, self.tick, "up" if buy else "down")
+
+    def lock_stop(self, pos, ltp):
+        """For option buys: once the premium is up profit_lock.at_pct, a stop that keeps
+        profit_lock.keep_pct. None when the rule does not apply yet."""
+        lock = self.bot.get("profit_lock") or {}
+        if pos.get("kind") != "OPT" or pos["side"] != "BUY" or not lock:
+            return None
+        entry = pos["entry_price"]
+        if entry <= 0 or (ltp - entry) / entry * 100.0 < float(lock.get("at_pct", 0)):
+            return None
+        return round_tick(entry * (1 + float(lock.get("keep_pct", 0)) / 100.0), self.tick, "down")
+
     # -- the protective stop --------------------------------------------------
     def protect(self, pos, now, ltp=None):
         """Place the stop. If that fails (or the price is already through it), exit at market."""
@@ -155,10 +175,16 @@ class OrderManager:
         long_ = pos["side"] == "BUY"
         entry = pos["entry_price"]
         move = (ltp - entry) if long_ else (entry - ltp)
-        if move < t["breakeven_at_r"] * r:
+        locked = self.lock_stop(pos, ltp)
+        if move < t["breakeven_at_r"] * r and locked is None:
             return False
-        trailed = ltp - t["trail_by_r"] * r if long_ else ltp + t["trail_by_r"] * r
-        new = max(entry, trailed) if long_ else min(entry, trailed)
+        if move >= t["breakeven_at_r"] * r:
+            trailed = ltp - t["trail_by_r"] * r if long_ else ltp + t["trail_by_r"] * r
+            new = max(entry, trailed) if long_ else min(entry, trailed)
+        else:
+            new = locked
+        if locked is not None:
+            new = max(new, locked)
         new = round_tick(new, self.tick, "down" if long_ else "up")
         if not tightens(pos["side"], pos["stop"], new):
             return False

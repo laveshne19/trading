@@ -142,15 +142,23 @@ def _backtest(args, cfg, now):
     data = {}
     for sym in names:
         try:
-            data[sym] = fetch_history(source, sym, args.days, now, with_daily=args.strategy == "btst")
+            data[sym] = fetch_history(source, sym, args.days, now)
         except BrokerError as exc:
             print("skip %s: %s" % (sym, exc), file=sys.stderr)
+    market = None
+    tcfg = cfg["bot"].get("trend_filter") or {}
+    if args.strategy == "orb" and tcfg.get("enabled"):
+        try:
+            market = fetch_history(source, tcfg.get("market_symbol", "NIFTY"), args.days, now)
+        except BrokerError as exc:
+            print("no market data for the trend filter: %s" % exc, file=sys.stderr)
     if args.strategy == "orb":
-        trades = backtest_orb(cfg, {s: d[0] for s, d in data.items()})
+        trades = backtest_orb(cfg, {s: d[0] for s, d in data.items()}, {s: d[1] for s, d in data.items()}, market)
     else:
         trades = backtest_btst(cfg, data, args.atm_premium_pct, theta_pct=args.theta_pct, lot_sizes=lots)
     result = report(trades)
-    result.update(strategy=args.strategy, days=args.days, symbols=sorted(data))
+    result.update(strategy=args.strategy, days=args.days, symbols=sorted(data),
+                  trend_filter=bool(tcfg.get("enabled")), market_data=bool(market and market[0]))
     if args.trades:
         result["trade_list"] = trades
     print(json.dumps(result, indent=2))
