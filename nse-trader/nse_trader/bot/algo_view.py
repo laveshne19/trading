@@ -38,6 +38,23 @@ STRATEGIES = {
         "knowledge": "Why it can work: strong closes often carry into the next open. Why it "
                      "fails: an overnight gap the other way, and option decay on flat opens.",
     },
+    "gap": {
+        "title": "Opening gap on news days (Nifty, Bank Nifty)",
+        "when": "09:20 to 09:45, squared off by 15:10",
+        "rules": [
+            "Overnight news (a crisis, an election result, a big global move) shows up as a gap at 09:15.",
+            "When the index opens more than 0.5% away from yesterday's close and is still beyond its "
+            "open after the first 5-minute bar, it buys the ATM option that way: a PUT on a gap down, "
+            "a CALL on a gap up.",
+            "The overnight mood (US futures, Nikkei, crisis and relief words in the news, refreshed all "
+            "night) can veto a trade against it.",
+            "Entry on a limit 2% under the live premium. Stop 30% below entry, fixed.",
+            "No fixed target: at +12% the stop locks 5% profit, then trails, so a crisis-day fall can run.",
+        ],
+        "knowledge": "Why it can work: big overnight news keeps moving the market for hours after the "
+                     "open. Why it fails: many gaps fill in the first hour, so it waits for the first bar "
+                     "to confirm the gap is holding.",
+    },
 }
 
 
