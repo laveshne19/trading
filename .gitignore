@@ -224,6 +224,8 @@ scripts/fetch_nyse_tickers.py
 !.claude/skills/multi-timeframe-analysis/
 !.claude/skills/risk-reward-ratio/
 !.claude/skills/backtesting-frameworks/
+!.claude/skills/trading-discipline/
+!.claude/skills/fno-options-analysis/
 
 # NSE day trader: personal trading data (rules, journal, candles)
 nse-trader/data/
