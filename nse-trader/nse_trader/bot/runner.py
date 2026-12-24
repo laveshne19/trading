@@ -118,6 +118,8 @@ class Bot:
         day = today_str(now)
         _, day_pnl = self.gate.day_loss(self.state, day, open_pnl)
         if day_pnl <= -self.bot["max_daily_loss_inr"]:
+            if day not in self.state.halted:
+                self.log.warning("no new trades today: day P&L Rs %.0f reached the daily loss limit", day_pnl)
             self.state.halt(day, "day P&L Rs %.0f reached the daily loss limit" % day_pnl)
         if kill:
             return dict(out, idle="kill switch: no new orders")

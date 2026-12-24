@@ -296,6 +296,44 @@ class GrowwAdapterTests(unittest.TestCase):
         self.assertAlmostEqual(self.b.day_change_pct("MCX", "COMMODITY", "CRUDEOIL"), -1.0)
         self.assertEqual(self.b.available_margin(), 150000.0)
 
+    def _limited(self, failures, message="Rate limit has breached for your request. Please try again later."):
+        """Candle calls fail `failures` times first. Returns (waits taken, names of SDK calls made)."""
+        waits, made, left = [], [], [failures]
+        real = self.c.get_historical_candles
+
+        def flaky(**kw):
+            made.append("candles")
+            if left[0] > 0:
+                left[0] -= 1
+                raise RuntimeError(message)
+            return real(**kw)
+
+        def old_api(**kw):
+            made.append("old")
+            raise RuntimeError(message)
+
+        self.c.get_historical_candles, self.c.get_historical_candle_data = flaky, old_api
+        self.b.sleep = waits.append
+        return waits, made
+
+    def test_candles_wait_and_retry_when_groww_rate_limits(self):
+        waits, made = self._limited(2)
+        self.assertEqual(len(self.b.candles("NSE", "CASH", "SBIN", at("09:15"), at("10:00"), 5)), 2)
+        self.assertEqual(waits, [1, 3])
+        self.assertEqual(made, ["candles"] * 3)  # never doubles the load through the old API
+
+    def test_candles_give_up_when_the_rate_limit_stays(self):
+        waits, _ = self._limited(99)
+        with self.assertRaisesRegex(BrokerError, "Rate limit"):
+            self.b.candles("NSE", "CASH", "SBIN", at("09:15"), at("10:00"), 5)
+        self.assertEqual(waits, [1, 3])
+
+    def test_candles_do_not_wait_on_other_errors(self):
+        waits, made = self._limited(99, "Access forbidden")
+        with self.assertRaisesRegex(BrokerError, "Access forbidden"):
+            self.b.candles("NSE", "CASH", "SBIN", at("09:15"), at("10:00"), 5)
+        self.assertEqual((waits, made), ([], ["candles", "old"]))
+
     def test_option_contract_picks_atm_next_expiry(self):
         c = self.b.option_contract("NIFTY", "CE", 25580, at("15:10"))
         self.assertEqual((c["symbol"], c["expiry"], c["lot_size"]), ("NIFTY26D2425600CE", "2026-12-24", 65))

@@ -133,8 +133,9 @@ def _backtest(args, cfg, now):
     if args.data_dir:
         source = FileData(args.data_dir)
     elif creds.present:
-        from .groww_broker import GrowwBroker, connect_client
-        source = GrowwBroker(connect_client(creds), cfg["bot"]["max_orders_per_sec"])
+        from .groww_broker import BACKTEST_CANDLE_WAITS, GrowwBroker, connect_client
+        source = GrowwBroker(connect_client(creds), cfg["bot"]["max_orders_per_sec"],
+                             candle_waits=BACKTEST_CANDLE_WAITS)
     else:
         raise SystemExit("backtest needs candles: --data-dir DIR (SYMBOL-5m.json, SYMBOL-1d.json) or Groww credentials")
     if args.symbols:

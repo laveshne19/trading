@@ -16,12 +16,18 @@ because Groww's response schemas were not available offline when this was
 written. Run `bot status --live` once with real credentials before trading.
 """
 
+import time
 from datetime import datetime, timedelta
 
 from ..candles import extract_candles, parse_bars
 from .broker import (CANCELLED, COMPLETE, OPEN, REJECTED, TRIGGER_PENDING, Broker,
                      BrokerError, RateLimiter)
 from .creds import Credentials, redact, register_secret, totp
+
+# Seconds to wait before trying a rate-limited candle call again. Short, so a live tick is never held up for long.
+CANDLE_WAITS = (1, 3)
+# Backtests have no live trades to look after, so they can wait out Groww's per-minute limit.
+BACKTEST_CANDLE_WAITS = (2, 5, 15, 30)
 
 STATUS_MAP = {
     "EXECUTED": COMPLETE, "COMPLETED": COMPLETE, "COMPLETE": COMPLETE, "DELIVERY_AWAITED": COMPLETE,
@@ -97,16 +103,21 @@ def connect_client(creds=None):
         raise BrokerError("Groww login failed: %s" % redact(exc)) from None
 
 
+def is_rate_limit(exc):
+    return "rate limit" in str(exc).lower()
+
+
 class GrowwBroker(Broker):
     name = "groww"
     is_live = True
     VALIDITY = "DAY"
 
-    def __init__(self, client, max_orders_per_sec=2, timeout=10):
+    def __init__(self, client, max_orders_per_sec=2, timeout=10, candle_waits=CANDLE_WAITS, sleep=time.sleep):
         self.c = client
         self.limiter = RateLimiter(max_orders_per_sec)
         self.timeout = timeout
         self._lots = {}
+        self.candle_waits, self.sleep = candle_waits, sleep
 
     def _call(self, fn, *args, **kwargs):
         try:
@@ -205,6 +216,16 @@ class GrowwBroker(Broker):
         return out
 
     def candles(self, exchange, segment, symbol, start, end, interval_min):
+        for pause in self.candle_waits:
+            try:
+                return self._candles_once(exchange, segment, symbol, start, end, interval_min)
+            except BrokerError as exc:
+                if not is_rate_limit(exc):
+                    raise
+                self.sleep(pause)
+        return self._candles_once(exchange, segment, symbol, start, end, interval_min)
+
+    def _candles_once(self, exchange, segment, symbol, start, end, interval_min):
         fmt = "%Y-%m-%d %H:%M:%S"
         interval = "1day" if interval_min >= 1440 else "%dminute" % interval_min
         try:
@@ -212,7 +233,9 @@ class GrowwBroker(Broker):
                                               groww_symbol="%s-%s" % (exchange, symbol),
                                               start_time=start.strftime(fmt), end_time=end.strftime(fmt),
                                               candle_interval=interval, timeout=self.timeout)
-        except Exception:
+        except Exception as exc:
+            if is_rate_limit(exc):  # the old API shares the limit, so asking it too only makes things worse
+                raise BrokerError("candles for %s failed: %s" % (symbol, redact(exc))) from None
             r = self._call(self.c.get_historical_candle_data, trading_symbol=symbol, exchange=exchange,
                            segment=segment, start_time=start.strftime(fmt), end_time=end.strftime(fmt),
                            interval_in_minutes=interval_min, timeout=self.timeout)

@@ -315,6 +315,15 @@ class RunnerTests(TempDataTest):
         self.assertIn("halted", out["idle"])
         self.assertEqual(len(bot.state.open_positions()), 1)  # existing trade keeps its stop
 
+    def test_daily_loss_halt_is_written_to_the_log_once(self):
+        bot, broker, data = self.make_bot(prices={"RELIANCE": 1000.0})
+        bot.om.enter(eq_signal(entry=1000, stop=900, target=1200), 60, at("10:00"))
+        data.prices["RELIANCE"] = 910.0
+        with self.assertLogs(bot.log, "WARNING") as seen:
+            bot.tick(at("10:30"))
+            bot.tick(at("10:31"))
+        self.assertEqual(len([m for m in seen.output if "daily loss limit" in m]), 1)
+
     def test_holiday_and_weekend_idle(self):
         bot, _, _ = self.make_bot()
         self.assertIn("weekend", bot.tick(at("10:00", "2026-12-26"))["idle"])
