@@ -219,6 +219,11 @@ scripts/fetch_nyse_tickers.py
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/nse-*/
+# reviewed third-party skills (MIT)
+!.claude/skills/skill-finder/
+!.claude/skills/multi-timeframe-analysis/
+!.claude/skills/risk-reward-ratio/
+!.claude/skills/backtesting-frameworks/
 
 # NSE day trader: personal trading data (rules, journal, candles)
 nse-trader/data/
