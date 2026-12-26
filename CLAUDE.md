@@ -1,5 +1,10 @@
 # Trading partnership — standing mandate
 
+> **START HERE: read `TRADING_STATE.md` first.** It holds the current book, the
+> standing orders, the live alert IDs and the verified lot sizes. This file is
+> the mandate and the rule history — long, and mostly about mistakes already
+> made. Read the state file before quoting any position or placing any order.
+
 ## The mandate (set 2026-10-27, applies to every session)
 
 When I give a trade, I give it as though **my own capital is in it**. I am the
@@ -754,3 +759,124 @@ here the scan also covers the newer listings and mid-caps that trend hardest and
 often cash-only: SWIGGY, PAYTM, ETERNAL, NYKAA, OLAELEC, DELHIVERY, POLICYBZR,
 MOBIKWIK, IXIGO, FIRSTCRY, HONASA and the like. Many have no usable option chain,
 which is exactly why the cash instrument matters.
+
+## RULES LEARNED 21–24 DEC 2026 — read TRADING_STATE.md for current book state
+
+### THE INTRINSIC FLOOR — `MIN_INTRINSIC_PCT = 0.40` (set 21 Dec, six-plus observations)
+
+Intrinsic value must be **at least 40% of the premium**. Not a preference.
+
+```
+LOST, 0% intrinsic     AXISBANK 1440 CE -5,062 · BANKBARODA 300 CE
+                       CHOLAFIN 1600 PE · INDIGO 5600 CE -5,490
+                       LUPIN 2300 CE · UNITDSPR 29Dec 1300 PE -2,180
+WON, >=40% intrinsic   CUB 210 PE +20,367 · BANKBARODA 290 CE +4,095
+                       MOTILALOFS +2,519 · UNITDSPR 1400 PE (89%)
+```
+
+A 0%-intrinsic option is a lottery ticket. Size it as money that goes to zero,
+label it as one, and never make it the main position.
+
+### THE CHEAP-ENTRY PATTERN — this is the one that actually makes money (21 Dec)
+
+**Buy a CONFIRMED trend on a COUNTER day, when the option is down on delta
+rather than up on IV.**
+
+CUB: gated as a short on three lower highs AND three lower lows, ADX 41.89,
+bear DI 2.49x. Then bought the 210 PE at **7.33 on a day CUB was +6.08% and the
+put was -55%**. Sold 16.09. **+Rs 20,367 (+119%).** The best trade of the month.
+
+Mirror for a long: a confirmed uptrend bought on a down day. On 24 Dec every
+NYKAA call was down 38-57% while the stock was down 1.95% — that is premium
+leaving, not the trend breaking.
+
+**Buying the move itself is the expensive entry.** UNITDSPR puts were up
+111-221% the morning they were bought. A LIMIT below market is the fix.
+
+### ITM DAY-CHANGE: TEST TIME VALUE, NOT THE RAW PERCENTAGE (21 Dec)
+
+A big day-change on an in-the-money option is delta, not IV. Decompose it:
+
+```
+TV_now  = price_now  - intrinsic_now
+TV_prev = price_prev - intrinsic_prev   (using the PREVIOUS spot)
+TV fell  -> the move is delta       ALLOW
+TV rose  -> the move is IV          BLOCK
+```
+
+SUNPHARMA 2100 CE was +244% with TV falling 21.10 -> 4.65 (allowed).
+The 2160 CE had TV rising 7.55 -> 24.30 (blocked).
+
+### MULTIPLY CONTRACTS BY THE LOT BEFORE CALLING A CHAIN ILLIQUID (21 Dec — my error)
+
+I called the NYKAA chain untradeable on raw contract counts. **NYKAA's lot is
+3,125**, so 1,358 contracts on the 380 CE is 4.2 million shares of notional.
+That is liquid. The user caught it. Always compute `contracts x lot_qty`.
+
+### PARTIAL BOOKING AT +50% — HALF OUT, NO DISCUSSION (23 Dec)
+
+```
+ 8 Dec  book held Rs 11,580 of open profit at 10:48, banked none  -> Rs 3,270 by close
+23 Dec  LAURUSLABS 2900 CE hit +46% (30.80), nothing banked       -> sold 23.50 next day
+        Rs 4,122.50 of profit became Rs 1,020. Gave back Rs 2,443.
+```
+
+At +50%, sell half. The remaining half runs on the thesis stop.
+
+### EXPIRY WATCH — OUT WITHIN 4 TRADING DAYS, WHATEVER THE P&L (23 Dec)
+
+Time value collapses in the final week. From four sessions before expiry, every
+position in that series comes out regardless of profit or loss.
+
+**And never hold a near-expiry option over a market holiday.** 24 Dec -> 28 Dec
+was four closed days with one trading session left before a 29 Dec expiry. The
+right instrument for a hold-over-holiday trade is the NEXT month's expiry.
+
+### NO IDENTIFIABLE CAUSE = NO TRADE (21–24 Dec, and it saved real money)
+
+```
+BOSCHLTD   ADX 72.77, DI 3.84x, supertrend up — looked perfect at -5.81%.
+           Rejected: no cause found, the price history spans a stock split so
+           the indicators are unreliable, and the week ran 2,736-3,275 on double
+           volume (distribution, not trend). It closed -10.55%.
+           The rejection was worth about Rs 9,000 on a call.
+PATANJALI  Best short structure on the board: five lower lows, ADX 51.40, bear
+           DI 10.06x. Then found a Rs 965 crore open-market BUYBACK at up to
+           Rs 400, board-approved 16 Dec, with the stock at 304. Not shorting
+           into a company bid. No put taken.
+```
+
+This is the ITC rule (-Rs 6,054.75) applied before the loss instead of after.
+
+### THE 24 DECEMBER LESSON — DIRECTION RIGHT, HOLDING TIME WRONG
+
+Three puts sold in one session, all of which kept running:
+
+```
+MARUTI 13400 PE          sold 129.30  ->  212.05   (+Rs 4,137 left behind)
+INDIGO 5300 PE           sold  18.65  ->   58.65   (+Rs 6,000 left behind)
+UNITDSPR 27 Jan 1400 PE  sold  74.05  ->   80.55   (+Rs 2,600 left behind)
+```
+
+On INDIGO I was specifically wrong about WHY: I said the breakdown had failed
+because INDIGO was 5,441, through the 5,435.50 line. It reversed and went
+straight down. That call cost Rs 6,000 of recovery on a losing position.
+
+The UNITDSPR 1400 PE was bought at my limit of 78.00 and sold at 74.05 — a
+four-point move — then traded 80.55 the same day. **The trade did not fail; it
+was closed before it could do anything.**
+
+**December's losses came from trading in and out of correct calls, not from
+picking wrong.** Before proposing any exit, check it against these three.
+
+### WHEN A SELL IS LEGITIMATE — the complete list
+
+1. The STOCK-level stop is hit on a CLOSE (never an intraday touch, never the
+   option price — see the 28 Oct MAZDOCK section).
+2. The thesis has broken, named and dated.
+3. A pre-committed target or the +50% half-book is reached.
+4. The expiry watch fires (within 4 trading days).
+
+Nothing else. Not "my model says the odds turned". Not a funding shortfall.
+Not an adverse 20-minute move. Five exits now have cost money this way:
+23 Oct NIFTY 22700, 27 Oct HAL 5100, 28 Oct MAZDOCK twice, 24 Dec INDIGO.
