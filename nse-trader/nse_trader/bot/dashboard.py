@@ -27,6 +27,7 @@ from . import algo_view
 from . import dashboard_view as view
 from . import manual
 from .creds import redact
+from .ai_view import AI_FILE
 from .research import LIVE_FILE, RESEARCH_FILE
 from .state import BotState, kill_status, set_kill, set_strategy, strategies_off
 
@@ -95,6 +96,7 @@ def snapshot(now=None):
         "log_tail": [redact(line) for line in log_tail],
         "research": store.read_json(RESEARCH_FILE, None),
         "live": store.read_json(LIVE_FILE, None),
+        "ai": store.read_json(AI_FILE, None),
         "backtests": {"orb": _backtest("orb"), "btst": _backtest("btst")},
         "paper_days": paper_record(),
         "algo": {
@@ -227,7 +229,8 @@ def render(snap, token="", trades_on=False, prefill=None, msg="", why_off=""):
         "access": "Trading buttons on (secure)" if trades_on else "View and stop only",
         "msg": '<div class="msg">%s</div>' % html.escape(msg) if msg else "",
         "buy_form": view.buy_form(token, trades_on, prefill, why_off),
-        "research": view.research_html(snap.get("research"), snap.get("live"), token, trades_on),
+        "research": view.research_html(snap.get("research"), snap.get("live"), token, trades_on,
+                                       snap.get("ai")),
         "mode": snap["mode"].upper(), "mode_class": "bad" if snap["mode"] == "live" else "ok",
         "as_of": html.escape(snap["as_of"]), "status": " ".join(bits), "controls": _controls(snap, token),
         "pnl": _money(pnl), "pnl_class": "good" if pnl >= 0 else "bad",

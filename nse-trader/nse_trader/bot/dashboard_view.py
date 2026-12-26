@@ -9,7 +9,9 @@ Prices update in place every LIVE_POLL_MS through /api/live without a reload.
 
 import html
 import json
+from datetime import datetime
 
+from ..clock import now_ist
 from .manual import REQUEST_TTL_SEC
 
 LIVE_POLL_MS = 15000
@@ -193,7 +195,46 @@ def mood_html(mood):
         pct(mood.get("nikkei_pct")), esc(mood.get("news_score")), hits)
 
 
-def research_html(report, live, token, trades_on):
+AI_VIEW = {"up": ("up", "Leaning up"), "down": ("dn", "Leaning down"), "sideways": ("muted", "Sideways"),
+           "unclear": ("muted", "Unclear")}
+
+
+AI_MAX_AGE_H = 6
+
+
+def _ai_is_old(ai, now):
+    try:
+        at = datetime.strptime(ai.get("at") or "", "%Y-%m-%d %H:%M")
+    except ValueError:
+        return True
+    return ((now or now_ist()).replace(tzinfo=None) - at).total_seconds() > AI_MAX_AGE_H * 3600
+
+
+def ai_html(ai, now=None):
+    """The AI's written view. Opinion only: the bot never trades on it."""
+    if not ai:
+        return ""
+    head = '<div class="card"><h2>AI view <span class="muted small">%s</span></h2>' % esc(ai.get("at") or "")
+    warn = '<p class="muted small">Last update failed at %s. It will try again.</p>' % esc(ai["error_at"]) \
+        if ai.get("error") else ""
+    if not ai.get("summary"):
+        return head + (warn or '<p class="muted small">No view yet</p>') + "</div>"
+    if _ai_is_old(ai, now):
+        return head + '<p class="muted small">This view is too old to use, so it is hidden.</p>%s</div>' % warn
+    cls, label = AI_VIEW.get(ai.get("view"), AI_VIEW["unclear"])
+    watch = "".join('<li><b>%s</b> <span class="%s">%s</span> <span class="muted small">at %s</span><br>%s '
+                    '<span class="muted small">Wrong if: %s</span></li>' % (
+                        esc(w.get("symbol")), "up" if w.get("side") == "CALL" else "dn", esc(w.get("side")),
+                        num(w.get("last")), esc(w.get("reason")), esc(w.get("risk"))) for w in ai.get("watch") or [])
+    risks = "".join("<li>%s</li>" % esc(r) for r in ai.get("risks") or [])
+    return "".join([head, '<p class="%s"><b>%s</b></p><p>%s</p>' % (cls, label, esc(ai["summary"])),
+                    '<div class="label">Worth watching</div><ul class="news">%s</ul>' % watch if watch else "",
+                    '<div class="label">Risks</div><ul class="news">%s</ul>' % risks if risks else "", warn,
+                    '<p class="muted small">AI opinion from public news and prices. It can be wrong, and the bot '
+                    'does not trade on it.</p></div>'])
+
+
+def research_html(report, live, token, trades_on, ai=None):
     report = report or {}
     head = '<h2 class="section">Live market <span class="muted small" data-live-at>%s</span></h2>' % esc(
         (live or {}).get("at", "waiting for first prices"))
@@ -204,6 +245,7 @@ def research_html(report, live, token, trades_on):
                   signals(report.get("rows"))]
     else:
         parts.append('<div class="card muted">Deep analysis is running. It appears here within a few minutes.</div>')
+    parts.append(ai_html(ai))
     parts.append(mood_html(report.get("mood")))
     parts.append(news_html(report.get("news")))
     if (live or {}).get("source"):

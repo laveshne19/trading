@@ -25,7 +25,7 @@ join_parts() {  # var name
 # VPS terminal). Read as plain text, never executed. Values already set win.
 if [ -f /data/groww.env ]; then
   while IFS='=' read -r k v; do
-    case "$k" in GROWW_API_KEY|GROWW_TOTP_SECRET|GROWW_ACCESS_TOKEN|GROWW_API_SECRET) ;; *) continue ;; esac
+    case "$k" in GROWW_API_KEY|GROWW_TOTP_SECRET|GROWW_ACCESS_TOKEN|GROWW_API_SECRET|BLUESMINDS_API_KEY) ;; *) continue ;; esac
     v="$(printf '%s' "$v" | tr -d '[:space:]')"
     [ -n "$v" ] && [ -z "${!k:-}" ] && export "$k=$v"
   done < /data/groww.env
@@ -70,6 +70,10 @@ have_creds && ( run_backtests ) &
 
 # Market research for the dashboard (movers, overnight picks, crude, news); read-only.
 ( sleep 20; while true; do python -m nse_trader.bot.research; sleep 60; done ) &
+
+# AI market view for the dashboard; reads research.json only, never trades. Off without BLUESMINDS_API_KEY.
+( unset ${!GROWW_@} DASHBOARD_PASSWORD NTFY_TOPIC
+  sleep 60; while true; do python -m nse_trader.bot.ai_view; sleep 60; done ) &
 
 push "nse-bot started" "Paper mode. $(have_creds && echo 'Groww keys found.' || echo 'Waiting for Groww keys in the Docker project environment.')"
 ran_on="" warned_on="" tries=0
