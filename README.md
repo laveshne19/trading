@@ -183,6 +183,16 @@ Unlike basic screeners, this framework deploys **specialized AI agents** that de
 
 ---
 
+## 🇮🇳 NSE Day Trader for Groww
+
+A separate toolkit in [`nse-trader/`](nse-trader/README.md) for intraday trading on NSE
+through a Groww account: Nifty/Bank Nifty and stock options, intraday stocks (MIS) and
+futures. It scans, times the opening-range breakout, sets the stop, target and lot size,
+runs a risk check, and writes a ticket you place in the Groww app after you say yes.
+Claude Code skills: `/nse-trader`, `/nse-scan`, `/nse-signal`, `/nse-order`, `/nse-monitor`.
+
+---
+
 ## 🔧 All 30+ MCP Tools
 
 ### 📊 Backtesting Engine *(New in v0.6.0)*
