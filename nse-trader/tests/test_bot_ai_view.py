@@ -4,6 +4,7 @@ import json
 import unittest
 from http.client import IncompleteRead
 from pathlib import Path
+from unittest import mock
 
 from bot_helpers import TempDataTest, at
 
@@ -85,6 +86,12 @@ class AiViewTests(TempDataTest):
         out = dashboard_view.ai_html(dict(GOOD, at="2020-01-01 10:00"), NOW)
         self.assertNotIn("SBIN", out)
         self.assertIn("too old", out)
+
+    def test_key_is_read_from_the_key_file(self):
+        with mock.patch.dict("os.environ", {ai_view.KEY_ENV: "old-key"}):
+            self.assertEqual(ai_view.load_key(), "old-key")
+            store.path_of(ai_view.KEY_FILE).write_text("GROWW_API_KEY=g\nBLUESMINDS_API_KEY= new-key \n", encoding="utf-8")
+            self.assertEqual(ai_view.load_key(), "new-key")
 
     def test_redirects_are_refused(self):
         self.assertIsNone(ai_view._NoRedirect().redirect_request(None, None, 302, "", {}, "https://evil.example"))

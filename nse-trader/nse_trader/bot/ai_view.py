@@ -26,6 +26,7 @@ from .creds import get_logger, redact, register_secret, strip_paste_markers
 KEY_ENV = "BLUESMINDS_API_KEY"
 URL = "https://api.bluesminds.com/v1/chat/completions"
 MODELS = ("nvidia/nemotron-3.5-lightning-30b-a3b", "z-ai/glm-5.3-flash")  # tried in order
+KEY_FILE = "groww.env"
 AI_FILE = "ai_view.json"
 LOG_FILE = "ai_view_log.jsonl"
 MARKET_SEC = 1800
@@ -163,16 +164,29 @@ def interval(now):
     return MARKET_SEC if now.weekday() < 5 and dtime(8, 30) <= now.time() <= dtime(15, 40) else IDLE_SEC
 
 
-def main():
-    key = "".join(strip_paste_markers(os.environ.get(KEY_ENV) or "").split())
-    if not key:
-        print("ai view: off (no %s)" % KEY_ENV, flush=True)
-        while True:  # a key is read at start, so a restart turns this on
-            time.sleep(3600)
+def load_key():
+    """The key from the key file (newest wins, so no restart is needed), else the environment."""
+    value = os.environ.get(KEY_ENV) or ""
+    path = store.path_of(KEY_FILE)
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith(KEY_ENV + "="):
+                value = line.split("=", 1)[1]
+    key = "".join(strip_paste_markers(value).split())
     register_secret(key)
-    log, last_ok, last_try = get_logger(), 0.0, 0.0
+    return key
+
+
+def main():
+    log, last_ok, last_try, last_key = get_logger(), 0.0, 0.0, None
     while True:
-        now, t = now_ist(), time.time()
+        now, t, key = now_ist(), time.time(), load_key()
+        if key != last_key:
+            print("ai view: %s" % ("key found" if key else "off (no %s)" % KEY_ENV), flush=True)
+            last_key, last_ok, last_try = key, 0.0, 0.0
+        if not key:
+            time.sleep(POLL_SEC)
+            continue
         if t - last_ok >= interval(now) and t - last_try >= RETRY_SEC:
             try:
                 done = run_once(now, key)
