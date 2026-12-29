@@ -19,7 +19,7 @@ description: |
 > Project note: the user's rupee limits in the `nse-trader` skill replace the percentage defaults here.
 > Convert them for the commands: `--risk-pct` (breaker) or `--risk-pct-limit` (gate) = per-trade limit / capital x 100,
 > `--daily-pct` = daily limit / capital x 100. Keep the journal in `nse-trader/data/` (gitignored), never in a commit.
-> The user's limits still win if another skill suggests a different size or rule.
+> Other skills named below (position-sizing, market-regime, broker-integration and so on) are not installed.
 
 Most retail losses come from behaviour, not analysis: the oversized trade, the revenge trade after
 a loss, the fifth trade on a red day. This skill turns the rules into checks that run *before*
